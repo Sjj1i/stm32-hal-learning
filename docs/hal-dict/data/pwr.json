@@ -1,0 +1,95 @@
+{
+  "module": "PWR",
+  "title": "电源与低功耗",
+  "intro": "PWR 外设负责备份域访问控制、唤醒引脚管理，以及 SLEEP / STOP / STANDBY 三种低功耗模式，是电池供电应用省电的关键模块。",
+  "entries": [
+    {
+      "name": "HAL_PWR_EnableBkUpAccess",
+      "sig": "void HAL_PWR_EnableBkUpAccess(void)",
+      "cat": "备份域访问",
+      "desc": "置位 DBP，允许写 RTC 寄存器、备份寄存器等备份域。配置 RTC 或读写备份寄存器之前必须调用，并且要先开启 PWR 和 BKP 外设时钟。",
+      "ex": "__HAL_RCC_PWR_CLK_ENABLE();   // 开 PWR 时钟\n__HAL_RCC_BKP_CLK_ENABLE();   // 开 BKP 时钟\nHAL_PWR_EnableBkUpAccess();   // 之后才能配 RTC / 写备份寄存器",
+      "tip": "忘了这一步，RTC 和备份寄存器的写入会“静默失败”——不报错但写不进去，是 RTC 初始化失败的最常见原因。",
+      "rel": ["HAL_PWR_DisableBkUpAccess", "HAL_RTC_Init"]
+    },
+    {
+      "name": "HAL_PWR_DisableBkUpAccess",
+      "sig": "void HAL_PWR_DisableBkUpAccess(void)",
+      "cat": "备份域访问",
+      "desc": "清除 DBP，重新禁止写备份域，防止跑飞的程序破坏 RTC 配置和备份数据。RTC 初始化完成后建议调用。",
+      "ex": "HAL_RTC_Init(&hrtc);\nHAL_RTC_SetTime(&hrtc, &t, RTC_FORMAT_BIN);\nHAL_PWR_DisableBkUpAccess();  // 配置完重新保护备份域",
+      "tip": "禁止访问只影响“写”，RTC 照常走时、备份数据照常保持，随时可再 Enable。",
+      "rel": ["HAL_PWR_EnableBkUpAccess"]
+    },
+    {
+      "name": "HAL_PWR_EnterSLEEPMode",
+      "sig": "void HAL_PWR_EnterSLEEPMode(uint32_t Regulator, uint8_t SLEEPEntry)",
+      "cat": "低功耗模式",
+      "desc": "进入睡眠模式：只停 CPU 时钟，所有外设继续运行，任何中断或事件都能唤醒，唤醒后从下一行代码继续执行。适合等待事件时的轻量省电。",
+      "params": [["Regulator", "填 PWR_MAINREGULATOR_ON（SLEEP 下该参数实际未使用）"], ["SLEEPEntry", "PWR_SLEEPENTRY_WFI 等中断 / PWR_SLEEPENTRY_WFE 等事件"]],
+      "ex": "HAL_PWR_EnterSLEEPMode(PWR_MAINREGULATOR_ON, PWR_SLEEPENTRY_WFI);\n// 任意中断唤醒后从这里继续跑，时钟无需重配",
+      "tip": "SLEEP 模式外设都在耗电，省电有限；要明显省电得用 STOP 或 STANDBY。",
+      "rel": ["HAL_PWR_EnterSTOPMode", "HAL_PWR_EnterSTANDBYMode"]
+    },
+    {
+      "name": "HAL_PWR_EnterSTOPMode",
+      "sig": "void HAL_PWR_EnterSTOPMode(uint32_t Regulator, uint8_t STOPEntry)",
+      "cat": "低功耗模式",
+      "desc": "进入停止模式：关断 PLL/HSI/HSE，1.8V 域时钟全停，电流降到几十微安级，SRAM 和寄存器保持。可被 EXTI 中断（外部引脚、RTC 闹钟等）唤醒，唤醒后从断点继续执行。",
+      "params": [["Regulator", "PWR_MAINREGULATOR_ON / PWR_LOWPOWERREGULATOR_ON（低功耗调压器更省电）"], ["STOPEntry", "PWR_STOPENTRY_WFI / PWR_STOPENTRY_WFE"]],
+      "ex": "HAL_PWR_EnterSTOPMode(PWR_LOWPOWERREGULATOR_ON, PWR_STOPENTRY_WFI);\n// 唤醒后系统时钟已变回 HSI 8MHz，必须重新配置时钟\nSystemClock_Config();",
+      "tip": "最大的坑：STOP 唤醒后 SYSCLK 是 HSI 而不是 72MHz，不重配时钟程序慢 9 倍，串口波特率也全错。",
+      "rel": ["HAL_PWR_EnterSLEEPMode", "HAL_RTC_SetAlarm_IT"]
+    },
+    {
+      "name": "HAL_PWR_EnterSTANDBYMode",
+      "sig": "void HAL_PWR_EnterSTANDBYMode(void)",
+      "cat": "低功耗模式",
+      "desc": "进入待机模式：功耗最低（约 2µA 级），1.8V 域断电，SRAM 和寄存器全部丢失，只有备份域（RTC、备份寄存器）保持。唤醒等同于一次复位，程序从头开始执行。",
+      "ex": "__HAL_PWR_CLEAR_FLAG(PWR_FLAG_WU);         // 先清唤醒标志\nHAL_PWR_EnableWakeUpPin(PWR_WAKEUP_PIN1);  // 使能 PA0 唤醒\nHAL_PWR_EnterSTANDBYMode();                // 此行之后程序不会继续执行",
+      "tip": "想在待机中保留少量数据就先写进备份寄存器；区分“本次是待机唤醒还是冷启动”用 __HAL_PWR_GET_FLAG(PWR_FLAG_SB)。",
+      "rel": ["HAL_PWR_EnableWakeUpPin", "HAL_RTCEx_BKUPWrite"]
+    },
+    {
+      "name": "HAL_PWR_EnableWakeUpPin",
+      "sig": "void HAL_PWR_EnableWakeUpPin(uint32_t WakeUpPinx)",
+      "cat": "唤醒引脚",
+      "desc": "使能 WKUP 唤醒引脚：F1 上固定是 PA0，参数填 PWR_WAKEUP_PIN1。引脚出现上升沿可把 MCU 从 STANDBY 唤醒，是待机模式最常用的唤醒源。",
+      "params": [["WakeUpPinx", "PWR_WAKEUP_PIN1（即 PA0）"]],
+      "ex": "HAL_PWR_EnableWakeUpPin(PWR_WAKEUP_PIN1);  // PA0 上升沿唤醒",
+      "tip": "使能 EWUP 后若 PA0 已经是高电平会立即置位唤醒标志，可能导致刚进 STANDBY 就被唤醒；进待机前先 __HAL_PWR_CLEAR_FLAG(PWR_FLAG_WU)。",
+      "rel": ["HAL_PWR_DisableWakeUpPin", "HAL_PWR_EnterSTANDBYMode"]
+    },
+    {
+      "name": "HAL_PWR_DisableWakeUpPin",
+      "sig": "void HAL_PWR_DisableWakeUpPin(uint32_t WakeUpPinx)",
+      "cat": "唤醒引脚",
+      "desc": "关闭 WKUP 引脚的唤醒功能，PA0 恢复普通 IO 行为。需要把 PA0 挪作他用，或暂时禁止按键唤醒时调用。",
+      "params": [["WakeUpPinx", "PWR_WAKEUP_PIN1（即 PA0）"]],
+      "ex": "HAL_PWR_DisableWakeUpPin(PWR_WAKEUP_PIN1);",
+      "tip": "唤醒标志（WUF）不会因为 Disable 自动清除，要清标志仍需 __HAL_PWR_CLEAR_FLAG。",
+      "rel": ["HAL_PWR_EnableWakeUpPin"]
+    },
+    {
+      "name": "__HAL_PWR_GET_FLAG",
+      "sig": "__HAL_PWR_GET_FLAG(__FLAG__)",
+      "cat": "标志查询",
+      "desc": "查询电源标志的宏（注意：F1 的 PWR 模块没有 HAL_PWR_GetFlag 函数，只有这个宏）。可查询 PWR_FLAG_WU（发生过唤醒事件）、PWR_FLAG_SB（上次是从待机恢复）、PWR_FLAG_PVDO（PVD 输出状态）。",
+      "params": [["__FLAG__", "PWR_FLAG_WU / PWR_FLAG_SB / PWR_FLAG_PVDO"]],
+      "ret": "宏表达式，非 0 表示标志置位",
+      "ex": "if (__HAL_PWR_GET_FLAG(PWR_FLAG_SB)) {\n  // 本次复位是从 STANDBY 唤醒的，不是冷启动\n  __HAL_PWR_CLEAR_FLAG(PWR_FLAG_SB);\n}",
+      "tip": "SB/WU 标志置位后不会自动清，判断完要自己清掉，否则下次上电会误判。",
+      "rel": ["__HAL_PWR_CLEAR_FLAG", "HAL_PWR_EnterSTANDBYMode"]
+    },
+    {
+      "name": "__HAL_PWR_CLEAR_FLAG",
+      "sig": "__HAL_PWR_CLEAR_FLAG(__FLAG__)",
+      "cat": "标志查询",
+      "desc": "清除电源标志的宏，只能清 PWR_FLAG_WU（唤醒标志）和 PWR_FLAG_SB（待机标志）。典型场景：进 STANDBY 前清 WU 防止误唤醒；启动处理完 SB 后清 SB。",
+      "params": [["__FLAG__", "PWR_FLAG_WU / PWR_FLAG_SB"]],
+      "ex": "__HAL_PWR_CLEAR_FLAG(PWR_FLAG_WU);  // 进待机前清唤醒标志\nHAL_PWR_EnterSTANDBYMode();",
+      "tip": "PWR_FLAG_PVDO 是只读状态位，这个宏清不掉它，也不用清。",
+      "rel": ["__HAL_PWR_GET_FLAG"]
+    }
+  ]
+}

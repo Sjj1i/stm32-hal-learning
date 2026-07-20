@@ -1,0 +1,139 @@
+{
+  "module": "GPIO",
+  "title": "GPIO 通用输入输出",
+  "intro": "GPIO 是芯片引脚的读写接口，配合 EXTI 可让引脚电平变化触发中断，是学习 STM32 的第一个外设模块。",
+  "entries": [
+    {
+      "name": "HAL_GPIO_Init",
+      "sig": "void HAL_GPIO_Init(GPIO_TypeDef *GPIOx, GPIO_InitTypeDef *GPIO_Init)",
+      "cat": "初始化",
+      "desc": "按 GPIO_InitTypeDef 结构体配置一个或多个引脚的模式、上下拉和速度，是使用任何引脚前的第一步。",
+      "params": [["GPIOx", "端口指针，如 GPIOA / GPIOC"], ["GPIO_Init", "配置结构体指针，含 Pin / Mode / Pull / Speed 四个字段"]],
+      "ret": "无",
+      "ex": "GPIO_InitTypeDef GPIO_InitStruct = {0};\n__HAL_RCC_GPIOC_CLK_ENABLE();                 // 先开 GPIOC 时钟\nGPIO_InitStruct.Pin = GPIO_PIN_13;\nGPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;   // 推挽输出\nGPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;  // LED 翻转慢，低速即可\nHAL_GPIO_Init(GPIOC, &GPIO_InitStruct);",
+      "tip": "F1 的 GPIO_InitTypeDef 没有 Alternate 字段（与 F4 不同），复用功能靠 Mode 选 GPIO_MODE_AF_PP / GPIO_MODE_AF_OD。忘记开端口时钟是最常见错误：配置写了也不生效。",
+      "rel": ["HAL_GPIO_DeInit", "HAL_GPIO_WritePin"]
+    },
+    {
+      "name": "HAL_GPIO_DeInit",
+      "sig": "void HAL_GPIO_DeInit(GPIO_TypeDef *GPIOx, uint32_t GPIO_Pin)",
+      "cat": "初始化",
+      "desc": "把指定引脚恢复到复位默认状态（浮空输入），并解除它的 EXTI 映射。重新配置引脚或收回外设占用的引脚时使用。",
+      "params": [["GPIOx", "端口指针，如 GPIOA"], ["GPIO_Pin", "引脚号，可多个按位或，如 GPIO_PIN_0 | GPIO_PIN_1"]],
+      "ret": "无",
+      "ex": "HAL_GPIO_DeInit(GPIOA, GPIO_PIN_0);  // PA0 恢复为浮空输入",
+      "tip": "只影响指定引脚，不会关闭端口时钟；要复位整组引脚可直接传 GPIO_PIN_All。",
+      "rel": ["HAL_GPIO_Init"]
+    },
+    {
+      "name": "HAL_GPIO_ReadPin",
+      "sig": "GPIO_PinState HAL_GPIO_ReadPin(GPIO_TypeDef *GPIOx, uint16_t GPIO_Pin)",
+      "cat": "IO 操作",
+      "desc": "读取指定引脚当前的实际电平（读 IDR 寄存器）。读按键、读传感器数字输出时使用。",
+      "params": [["GPIOx", "端口指针，如 GPIOA"], ["GPIO_Pin", "引脚号，如 GPIO_PIN_0"]],
+      "ret": "GPIO_PIN_SET=高电平，GPIO_PIN_RESET=低电平",
+      "ex": "if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_0) == GPIO_PIN_SET) {  // PA0 按键按下\n  HAL_GPIO_WritePin(GPIOC, GPIO_PIN_13, GPIO_PIN_RESET);         // PC13 低电平点亮 LED\n}",
+      "tip": "机械按键要加 10~20ms 消抖（或改用 EXTI+定时器消抖）。输出模式下也能读，读到的是引脚真实电平，不一定是写进去的值（如开漏被外部拉低）。",
+      "rel": ["HAL_GPIO_WritePin", "HAL_GPIO_TogglePin"]
+    },
+    {
+      "name": "HAL_GPIO_WritePin",
+      "sig": "void HAL_GPIO_WritePin(GPIO_TypeDef *GPIOx, uint16_t GPIO_Pin, GPIO_PinState PinState)",
+      "cat": "IO 操作",
+      "desc": "让指定输出引脚输出高或低电平（写 BSRR/BRR 寄存器，硬件原子操作）。点灯、控制继电器、模拟时序都用它。",
+      "params": [["GPIOx", "端口指针，如 GPIOC"], ["GPIO_Pin", "引脚号，如 GPIO_PIN_13"], ["PinState", "GPIO_PIN_SET 输出高电平 / GPIO_PIN_RESET 输出低电平"]],
+      "ret": "无",
+      "ex": "HAL_GPIO_WritePin(GPIOC, GPIO_PIN_13, GPIO_PIN_RESET);  // PC13 输出低电平，点亮板载 LED\nHAL_GPIO_WritePin(GPIOC, GPIO_PIN_13, GPIO_PIN_SET);    // 熄灭 LED",
+      "tip": "只对配置为输出模式的引脚有效。BluePill 等板子的 PC13 LED 是低电平点亮，电平和亮灭是反的，别搞混。",
+      "rel": ["HAL_GPIO_TogglePin", "HAL_GPIO_ReadPin"]
+    },
+    {
+      "name": "HAL_GPIO_TogglePin",
+      "sig": "void HAL_GPIO_TogglePin(GPIO_TypeDef *GPIOx, uint16_t GPIO_Pin)",
+      "cat": "IO 操作",
+      "desc": "翻转指定引脚的电平：高变低、低变高。LED 闪烁、产生方波最常用的函数。",
+      "params": [["GPIOx", "端口指针，如 GPIOA / GPIOC"], ["GPIO_Pin", "引脚号，如 GPIO_PIN_13"]],
+      "ret": "无",
+      "ex": "HAL_GPIO_TogglePin(GPIOC, GPIO_PIN_13);  // 翻转板载 LED\nHAL_Delay(500);",
+      "tip": "需要先 __HAL_RCC_GPIOC_CLK_ENABLE() 开时钟并 HAL_GPIO_Init() 配置为输出。",
+      "rel": ["HAL_GPIO_WritePin", "HAL_GPIO_ReadPin"]
+    },
+    {
+      "name": "HAL_GPIO_LockPin",
+      "sig": "HAL_StatusTypeDef HAL_GPIO_LockPin(GPIO_TypeDef *GPIOx, uint16_t GPIO_Pin)",
+      "cat": "IO 操作",
+      "desc": "锁定指定引脚的配置寄存器（LCKR），锁定后到下次复位前该引脚的模式不能再被修改。用于安全关键场合，防止程序跑飞误改关键引脚配置。",
+      "params": [["GPIOx", "端口指针，如 GPIOA"], ["GPIO_Pin", "引脚号，可同时锁定多个，如 GPIO_PIN_5 | GPIO_PIN_6"]],
+      "ret": "HAL_OK 锁定成功 / HAL_ERROR 失败",
+      "ex": "HAL_GPIO_LockPin(GPIOA, GPIO_PIN_5);  // 锁定 PA5 当前配置",
+      "tip": "学习阶段基本用不到。锁定位只能由复位清除，锁定后再对同一引脚 HAL_GPIO_Init 不会生效。",
+      "rel": ["HAL_GPIO_Init"]
+    },
+    {
+      "name": "HAL_GPIO_EXTI_IRQHandler",
+      "sig": "void HAL_GPIO_EXTI_IRQHandler(uint16_t GPIO_Pin)",
+      "cat": "中断",
+      "desc": "EXTI 中断的统一处理函数：检查并清除挂起标志，然后调用 HAL_GPIO_EXTI_Callback。需要你在对应的中断向量函数里手动调用它。",
+      "params": [["GPIO_Pin", "触发中断的引脚号，如 GPIO_PIN_0"]],
+      "ret": "无",
+      "ex": "void EXTI0_IRQHandler(void)              // PA0 对应 EXTI0 中断向量\n{\n  HAL_GPIO_EXTI_IRQHandler(GPIO_PIN_0);  // 清标志并转调回调函数\n}",
+      "tip": "EXTI5~9 共用 EXTI9_5_IRQn、EXTI10~15 共用 EXTI15_10_IRQn，共用向量时要分别判断。别忘了 HAL_NVIC_EnableIRQ() 使能中断，EXTI 配置还需要 __HAL_RCC_AFIO_CLK_ENABLE() 开 AFIO 时钟。",
+      "rel": ["HAL_GPIO_EXTI_Callback", "__HAL_GPIO_EXTI_CLEAR_IT"]
+    },
+    {
+      "name": "HAL_GPIO_EXTI_Callback",
+      "sig": "void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)",
+      "cat": "中断",
+      "desc": "EXTI 中断的弱（weak）回调函数，由 HAL_GPIO_EXTI_IRQHandler 清完标志后自动调用。在自己代码里重写同名函数，里面写真正的中断处理逻辑。",
+      "params": [["GPIO_Pin", "触发中断的引脚号，多个引脚共用它一个回调，需自行判断"]],
+      "ret": "无",
+      "ex": "void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)\n{\n  if (GPIO_Pin == GPIO_PIN_0) {              // 确认是 PA0 触发\n    HAL_GPIO_TogglePin(GPIOC, GPIO_PIN_13);  // 翻转板载 LED\n  }\n}",
+      "tip": "函数名必须逐字相同才能覆盖 weak 版本。中断里别做长延时（HAL_Delay 依赖 SysTick 中断优先级，容易卡死），建议只置标志位，主循环里再处理。",
+      "rel": ["HAL_GPIO_EXTI_IRQHandler", "HAL_GPIO_TogglePin"]
+    },
+    {
+      "name": "__HAL_GPIO_EXTI_GET_IT",
+      "sig": "__HAL_GPIO_EXTI_GET_IT(__EXTI_LINE__)",
+      "cat": "中断",
+      "desc": "检查指定 EXTI 线的中断挂起标志（读 EXTI->PR）。HAL_GPIO_EXTI_IRQHandler 内部就是用它判断中断来源，自己写精简中断处理时可用。",
+      "params": [["__EXTI_LINE__", "EXTI 线，可传 GPIO_PIN_0 ~ GPIO_PIN_15"]],
+      "ret": "SET 有挂起 / RESET 无挂起",
+      "ex": "if (__HAL_GPIO_EXTI_GET_IT(GPIO_PIN_0) != RESET) { /* PA0 有中断挂起 */ }",
+      "tip": "F1 里它与 __HAL_GPIO_EXTI_GET_FLAG 完全等价（都是读 EXTI->PR），用哪个都行。",
+      "rel": ["__HAL_GPIO_EXTI_CLEAR_IT", "HAL_GPIO_EXTI_IRQHandler"]
+    },
+    {
+      "name": "__HAL_GPIO_EXTI_CLEAR_IT",
+      "sig": "__HAL_GPIO_EXTI_CLEAR_IT(__EXTI_LINE__)",
+      "cat": "中断",
+      "desc": "清除指定 EXTI 线的中断挂起标志（写 EXTI->PR）。HAL_GPIO_EXTI_IRQHandler 已自动清除；若绕过它自己处理中断，必须手动清，否则会反复进中断。",
+      "params": [["__EXTI_LINE__", "EXTI 线，可传 GPIO_PIN_0 ~ GPIO_PIN_15 的任意组合"]],
+      "ret": "无",
+      "ex": "__HAL_GPIO_EXTI_CLEAR_IT(GPIO_PIN_0);  // 清除 PA0 的中断挂起标志",
+      "tip": "PR 寄存器是写 1 清零（不是写 0），这个宏已处理好，直接调用即可。与 __HAL_GPIO_EXTI_CLEAR_FLAG 等价。",
+      "rel": ["__HAL_GPIO_EXTI_GET_IT", "HAL_GPIO_EXTI_IRQHandler"]
+    },
+    {
+      "name": "__HAL_GPIO_EXTI_GENERATE_SWIT",
+      "sig": "__HAL_GPIO_EXTI_GENERATE_SWIT(__EXTI_LINE__)",
+      "cat": "中断",
+      "desc": "软件触发一次指定 EXTI 线的中断（置位 SWIER 寄存器），不用真实电平跳变就能测试中断流程是否打通。",
+      "params": [["__EXTI_LINE__", "EXTI 线，如 GPIO_PIN_0"]],
+      "ret": "无",
+      "ex": "__HAL_GPIO_EXTI_GENERATE_SWIT(GPIO_PIN_0);  // 软件模拟一次 PA0 外部中断",
+      "tip": "前提是引脚已配置为 GPIO_MODE_IT_RISING 等中断模式并使能了 NVIC，否则只置挂起标志、不会进中断。",
+      "rel": ["__HAL_GPIO_EXTI_GET_IT", "HAL_GPIO_EXTI_Callback"]
+    },
+    {
+      "name": "__HAL_AFIO_REMAP_USART1_ENABLE",
+      "sig": "__HAL_AFIO_REMAP_USART1_ENABLE()",
+      "cat": "AFIO 复用",
+      "desc": "把 USART1 的 TX/RX 从默认 PA9/PA10 重映射到 PB6/PB7。F1 的外设引脚重映射全部通过 AFIO 完成，这类宏定义在 stm32f1xx_hal_gpio_ex.h。",
+      "params": [],
+      "ret": "无",
+      "ex": "__HAL_RCC_AFIO_CLK_ENABLE();       // 重映射前必须开 AFIO 时钟\n__HAL_AFIO_REMAP_USART1_ENABLE();  // USART1 改用 TX/PB6, RX/PB7",
+      "tip": "F1 经典坑：重映射和 EXTI 都要先 __HAL_RCC_AFIO_CLK_ENABLE()。PB3/PB4/PA15 默认被 JTAG 占用，想当普通 IO 用需 __HAL_AFIO_REMAP_SWJ_NOJTAG() 释放。",
+      "rel": ["HAL_GPIO_Init"]
+    }
+  ]
+}

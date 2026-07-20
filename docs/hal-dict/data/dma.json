@@ -1,0 +1,172 @@
+{
+  "module": "DMA",
+  "title": "DMA 直接存储器访问",
+  "intro": "DMA 控制器无需 CPU 参与即可在外设与内存、内存与内存之间搬运数据，配合串口、ADC、SPI 可大幅减轻 CPU 负担。",
+  "entries": [
+    {
+      "name": "HAL_DMA_Init",
+      "sig": "HAL_StatusTypeDef HAL_DMA_Init(DMA_HandleTypeDef *hdma)",
+      "cat": "初始化",
+      "desc": "按 DMA_HandleTypeDef 中的 Init 配置项初始化一个 DMA 通道：传输方向、地址自增、数据宽度、普通/循环模式、优先级。任何 DMA 传输前都要先调用。",
+      "params": [["hdma", "DMA 句柄指针，其 Instance 字段指定通道，如 DMA1_Channel4"]],
+      "ret": "HAL_OK 成功 / HAL_ERROR 参数错误",
+      "ex": "__HAL_RCC_DMA1_CLK_ENABLE();                       // 先开 DMA1 时钟\nhdma_usart1_tx.Instance = DMA1_Channel4;           // F1 固定映射: USART1_TX=DMA1_CH4\nhdma_usart1_tx.Init.Direction = DMA_MEMORY_TO_PERIPH;\nhdma_usart1_tx.Init.PeriphInc = DMA_PINC_DISABLE;  // 外设 DR 地址固定\nhdma_usart1_tx.Init.MemInc = DMA_MINC_ENABLE;      // 内存地址自增\nhdma_usart1_tx.Init.PeriphDataAlignment = DMA_PDATAALIGN_BYTE;\nhdma_usart1_tx.Init.MemDataAlignment = DMA_MDATAALIGN_BYTE;\nHAL_DMA_Init(&hdma_usart1_tx);",
+      "tip": "结构体 memset 清零后 Mode 默认 DMA_NORMAL（传完即停）；ADC 连续采样、串口空闲接收常用 DMA_CIRCULAR 循环模式。F103C8T6 只有 DMA1（7 个通道），没有 DMA2；通道与外设请求是硬件固定映射（USART1_TX=CH4、USART1_RX=CH5），不能自选。",
+      "rel": ["HAL_DMA_DeInit", "__HAL_LINKDMA", "HAL_DMA_Start"]
+    },
+    {
+      "name": "HAL_DMA_DeInit",
+      "sig": "HAL_StatusTypeDef HAL_DMA_DeInit(DMA_HandleTypeDef *hdma)",
+      "cat": "初始化",
+      "desc": "复位指定 DMA 通道：关闭通道、清空寄存器配置与所有标志，句柄状态回到 HAL_DMA_STATE_RESET。需要彻底推倒重配通道时使用。",
+      "params": [["hdma", "DMA 句柄指针"]],
+      "ret": "始终返回 HAL_OK",
+      "ex": "HAL_DMA_DeInit(&hdma_usart1_tx);  // 复位 USART1_TX 的 DMA 通道",
+      "tip": "重新 Init 前一般不必先 DeInit；DeInit 不会关闭 DMA1 的外设时钟。",
+      "rel": ["HAL_DMA_Init"]
+    },
+    {
+      "name": "__HAL_LINKDMA",
+      "sig": "__HAL_LINKDMA(__HANDLE__, __PPP_DMA_FIELD__, __DMA_HANDLE__)",
+      "cat": "初始化",
+      "desc": "把 DMA 句柄挂到外设句柄的指定字段（如 huart1.hdmatx），同时把 DMA 句柄的 Parent 指回外设句柄。建立关联后，HAL_UART_Transmit_DMA 这类外设函数才能找到并驱动对应的 DMA 通道。",
+      "params": [["__HANDLE__", "外设句柄指针，如 &huart1"], ["__PPP_DMA_FIELD__", "外设句柄中的 DMA 字段名，如 hdmatx / hdmarx"], ["__DMA_HANDLE__", "DMA 句柄变量名，如 hdma_usart1_tx"]],
+      "ret": "无（宏）",
+      "ex": "__HAL_LINKDMA(&huart1, hdmatx, hdma_usart1_tx);  // 串口1 关联 TX DMA 通道",
+      "tip": "定义在 stm32f1xx_hal_def.h，通常在 HAL_UART_MspInit 里调用。漏掉它会导致 HAL_UART_Transmit_DMA 空跑：DMA 通道根本没启动。",
+      "rel": ["HAL_DMA_Init", "HAL_DMA_Start_IT"]
+    },
+    {
+      "name": "HAL_DMA_Start",
+      "sig": "HAL_StatusTypeDef HAL_DMA_Start(DMA_HandleTypeDef *hdma, uint32_t SrcAddress, uint32_t DstAddress, uint32_t DataLength)",
+      "cat": "传输控制",
+      "desc": "以无中断方式启动一次 DMA 传输：设置源/目的地址和数据个数后立即使能通道并返回。是否传完要靠 HAL_DMA_PollForTransfer 或查标志确认，内存到内存拷贝常用它。",
+      "params": [["hdma", "DMA 句柄指针"], ["SrcAddress", "源地址（uint32_t，数组名需强转）"], ["DstAddress", "目的地址"], ["DataLength", "传输数据个数，1~65535"]],
+      "ret": "HAL_OK 成功 / HAL_BUSY 通道忙 / HAL_ERROR 出错",
+      "ex": "// 内存到内存拷贝 256 字节（Init 的 Direction 需为 DMA_MEMORY_TO_MEMORY）\nHAL_DMA_Start(&hdma_memtomem, (uint32_t)srcBuf, (uint32_t)dstBuf, 256);\nHAL_DMA_PollForTransfer(&hdma_memtomem, HAL_DMA_FULL_TRANSFER, 100);  // 等传完",
+      "tip": "DataLength 单位是数据个数而非字节数（按数据宽度折算）。F1 的循环模式不能用于内存到内存方向。串口等外设的 DMA 传输不要直接调它，用 HAL_UART_Transmit_DMA 等外设层函数。",
+      "rel": ["HAL_DMA_Start_IT", "HAL_DMA_PollForTransfer"]
+    },
+    {
+      "name": "HAL_DMA_Start_IT",
+      "sig": "HAL_StatusTypeDef HAL_DMA_Start_IT(DMA_HandleTypeDef *hdma, uint32_t SrcAddress, uint32_t DstAddress, uint32_t DataLength)",
+      "cat": "传输控制",
+      "desc": "以中断方式启动 DMA 传输：自动使能传输完成（TC）与错误（TE）中断，事件发生时由通道中断调用注册的回调。HAL_UART_Transmit_DMA 等外设函数内部最终调的就是它。",
+      "params": [["hdma", "DMA 句柄指针"], ["SrcAddress", "源地址"], ["DstAddress", "目的地址，外设方向时是 DR 寄存器地址"], ["DataLength", "传输数据个数"]],
+      "ret": "HAL_OK 成功 / HAL_BUSY 通道忙 / HAL_ERROR 出错",
+      "ex": "HAL_DMA_Start_IT(&hdma_usart1_tx, (uint32_t)txBuf,\n                 (uint32_t)&huart1.Instance->DR, len);  // 内存 -> USART1 数据寄存器",
+      "tip": "还要 HAL_NVIC_EnableIRQ(DMA1_Channel4_IRQn) 并在 DMA1_Channel4_IRQHandler 里调 HAL_DMA_IRQHandler，否则回调不会执行。NORMAL 模式回调完成后通道自动关闭，再次传输要重新 Start。",
+      "rel": ["HAL_DMA_IRQHandler", "HAL_DMA_Start"]
+    },
+    {
+      "name": "HAL_DMA_Abort",
+      "sig": "HAL_StatusTypeDef HAL_DMA_Abort(DMA_HandleTypeDef *hdma)",
+      "cat": "传输控制",
+      "desc": "立即中止正在进行的 DMA 传输：关通道、清标志，同步等待完成后返回，句柄回到 READY 可重新 Start。出错恢复或切换传输配置前使用。",
+      "params": [["hdma", "DMA 句柄指针"]],
+      "ret": "HAL_OK 成功 / HAL_ERROR 当前没有进行中的传输",
+      "ex": "HAL_DMA_Abort(&hdma_usart1_tx);  // 停掉 USART1_TX 的 DMA 传输",
+      "tip": "串口 DMA 出错时更常用 HAL_UART_DMAStop()，它会连同外设状态一起复位。",
+      "rel": ["HAL_DMA_Abort_IT", "HAL_DMA_Start"]
+    },
+    {
+      "name": "HAL_DMA_Abort_IT",
+      "sig": "HAL_StatusTypeDef HAL_DMA_Abort_IT(DMA_HandleTypeDef *hdma)",
+      "cat": "传输控制",
+      "desc": "HAL_DMA_Abort 的中断版本：发起中止后立即返回，中止完成时触发通道中断并调用 XferAbortCallback。不能容忍阻塞等待的场合使用。",
+      "params": [["hdma", "DMA 句柄指针"]],
+      "ret": "HAL_OK 成功 / HAL_ERROR 失败",
+      "ex": "HAL_DMA_Abort_IT(&hdma_usart1_tx);  // 异步中止，完成后进中断",
+      "tip": "需要该通道的 NVIC 中断已使能；完成通知走 XferAbortCallback 而非 XferCpltCallback。",
+      "rel": ["HAL_DMA_Abort", "HAL_DMA_IRQHandler"]
+    },
+    {
+      "name": "HAL_DMA_PollForTransfer",
+      "sig": "HAL_StatusTypeDef HAL_DMA_PollForTransfer(DMA_HandleTypeDef *hdma, uint32_t CompleteLevel, uint32_t Timeout)",
+      "cat": "传输控制",
+      "desc": "阻塞等待 DMA 传输到达指定完成级别（全部完成或完成一半），可设超时时间。配合 HAL_DMA_Start 使用。",
+      "params": [["hdma", "DMA 句柄指针"], ["CompleteLevel", "HAL_DMA_FULL_TRANSFER 全部完成 / HAL_DMA_HALF_TRANSFER 半传输完成"], ["Timeout", "超时毫秒数，HAL_MAX_DELAY 表示死等"]],
+      "ret": "HAL_OK 完成 / HAL_TIMEOUT 超时 / HAL_ERROR 传输出错",
+      "ex": "if (HAL_DMA_PollForTransfer(&hdma_memtomem, HAL_DMA_FULL_TRANSFER, 1000) != HAL_OK) {\n  // 超时或传输出错\n}",
+      "tip": "返回出错时用 HAL_DMA_GetError 查原因；CIRCULAR 循环模式下到达 FULL 后传输不会停。",
+      "rel": ["HAL_DMA_Start", "HAL_DMA_GetError"]
+    },
+    {
+      "name": "HAL_DMA_IRQHandler",
+      "sig": "void HAL_DMA_IRQHandler(DMA_HandleTypeDef *hdma)",
+      "cat": "中断",
+      "desc": "DMA 通道中断的统一处理入口：判断 TC/HT/TE 标志、清标志、更新状态并调用对应回调。需要在通道的中断向量函数里手动调用。",
+      "params": [["hdma", "DMA 句柄指针"]],
+      "ret": "无",
+      "ex": "void DMA1_Channel4_IRQHandler(void)    // USART1_TX 的 DMA 通道中断\n{\n  HAL_DMA_IRQHandler(&hdma_usart1_tx);\n}",
+      "tip": "F1 每个 DMA 通道有独立中断号（DMA1_Channel1_IRQn~DMA1_Channel7_IRQn），别和外设自身的 USART1_IRQn 混淆：串口 DMA 传输时两类中断通常都要处理。",
+      "rel": ["HAL_DMA_Start_IT", "XferCpltCallback"]
+    },
+    {
+      "name": "XferCpltCallback",
+      "sig": "void (* XferCpltCallback)( struct __DMA_HandleTypeDef * hdma)",
+      "cat": "回调函数",
+      "desc": "句柄中的“全部传输完成”回调指针。外设驱动（如 HAL_UART_Transmit_DMA）会把它指向内部完成处理函数，再转发到用户重写的 HAL_UART_TxCpltCallback；手工驱动 DMA（如内存拷贝）时才需要自己赋值。",
+      "params": [["hdma", "触发回调的 DMA 句柄指针"]],
+      "ret": "无",
+      "ex": "void DmaCopyDone(DMA_HandleTypeDef *hdma) { copyDone = 1; }  // 自定义完成回调\nhdma_memtomem.XferCpltCallback = DmaCopyDone;                    // 注册到句柄",
+      "tip": "也可改用 HAL_DMA_RegisterCallback 注册。串口 DMA 场景一般不用碰它，重写 HAL_UART_TxCpltCallback 即可。",
+      "rel": ["XferHalfCpltCallback", "XferErrorCallback", "HAL_DMA_IRQHandler"]
+    },
+    {
+      "name": "XferHalfCpltCallback",
+      "sig": "void (* XferHalfCpltCallback)( struct __DMA_HandleTypeDef * hdma)",
+      "cat": "回调函数",
+      "desc": "句柄中的“半传输完成”回调指针：缓冲区传到一半时触发。配合 DMA_CIRCULAR 循环模式做乒乓缓冲——处理前半区时 DMA 继续填后半区。",
+      "params": [["hdma", "触发回调的 DMA 句柄指针"]],
+      "ret": "无",
+      "ex": "// 循环接收：前半区收满先解析，DMA 继续收后半区\nhdma_usart1_rx.XferHalfCpltCallback = RxHalfCplt;",
+      "tip": "用不到半传输就不要使能 HT 中断，省一半中断次数。",
+      "rel": ["XferCpltCallback", "XferErrorCallback"]
+    },
+    {
+      "name": "XferErrorCallback",
+      "sig": "void (* XferErrorCallback)( struct __DMA_HandleTypeDef * hdma)",
+      "cat": "回调函数",
+      "desc": "句柄中的“传输错误”回调指针：DMA 传输出错（TE 标志，如总线访问错误）时由 HAL_DMA_IRQHandler 调用。出错后通道已被硬件关闭。",
+      "params": [["hdma", "触发回调的 DMA 句柄指针"]],
+      "ret": "无",
+      "ex": "void DmaError(DMA_HandleTypeDef *hdma) { errorCount++; }  // 记录出错次数\nhdma_memtomem.XferErrorCallback = DmaError;",
+      "tip": "错误详情用 HAL_DMA_GetError 读。句柄里还有第 4 个指针 XferAbortCallback，对应 HAL_DMA_Abort_IT 的完成事件。",
+      "rel": ["HAL_DMA_GetError", "XferCpltCallback"]
+    },
+    {
+      "name": "HAL_DMA_GetState",
+      "sig": "HAL_DMA_StateTypeDef HAL_DMA_GetState(DMA_HandleTypeDef *hdma)",
+      "cat": "状态查询",
+      "desc": "读取 DMA 句柄状态：HAL_DMA_STATE_RESET 未初始化 / READY 就绪 / BUSY 传输中 / TIMEOUT 超时。启动新传输前可判断通道是否空闲。",
+      "params": [["hdma", "DMA 句柄指针"]],
+      "ret": "HAL_DMA_StateTypeDef 枚举值",
+      "ex": "if (HAL_DMA_GetState(&hdma_usart1_tx) == HAL_DMA_STATE_READY) {\n  // 可启动新传输\n}",
+      "tip": "中断传输期间状态为 BUSY，完成回调后自动回 READY；状态卡 BUSY 多半是没开通道中断或没在中断向量里调 HAL_DMA_IRQHandler。",
+      "rel": ["HAL_DMA_GetError", "HAL_DMA_Start_IT"]
+    },
+    {
+      "name": "HAL_DMA_GetError",
+      "sig": "uint32_t HAL_DMA_GetError(DMA_HandleTypeDef *hdma)",
+      "cat": "状态查询",
+      "desc": "读取 DMA 错误码：HAL_DMA_ERROR_NONE 无错 / HAL_DMA_ERROR_TE 传输错误 / HAL_DMA_ERROR_NO_XFER 无进行中传输 / HAL_DMA_ERROR_TIMEOUT 超时。传输异常时的排查第一步。",
+      "params": [["hdma", "DMA 句柄指针"]],
+      "ret": "错误码（可为位的组合）",
+      "ex": "uint32_t err = HAL_DMA_GetError(&hdma_usart1_tx);  // 与 HAL_DMA_ERROR_TE 等比较",
+      "tip": "错误码保存在句柄 ErrorCode 字段，读后不会自动清零，下次 Start 时才清。",
+      "rel": ["HAL_DMA_GetState", "XferErrorCallback"]
+    },
+    {
+      "name": "__HAL_DMA_GET_COUNTER",
+      "sig": "__HAL_DMA_GET_COUNTER(__HANDLE__)",
+      "cat": "状态查询",
+      "desc": "读取通道剩余未传输的数据个数（CNDTR 寄存器）。经典用法：串口空闲中断 + DMA 不定长接收时，用缓冲区总长减去它得到实际收到的字节数。",
+      "params": [["__HANDLE__", "DMA 句柄指针，如 &hdma_usart1_rx"]],
+      "ret": "剩余未传输的数据个数",
+      "ex": "// 串口空闲中断里：计算 DMA 已接收的字节数\nuint16_t rxLen = RX_BUF_SIZE - __HAL_DMA_GET_COUNTER(&hdma_usart1_rx);",
+      "tip": "相关的标志宏 __HAL_DMA_GET_FLAG / __HAL_DMA_CLEAR_FLAG 在 stm32f1xx_hal_dma_ex.h 中，需按通道传 DMA_FLAG_TC4 这类标志。",
+      "rel": ["HAL_DMA_GetState", "HAL_DMA_Start_IT"]
+    }
+  ]
+}

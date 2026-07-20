@@ -1,0 +1,150 @@
+{
+  "module": "CORTEX",
+  "title": "CORTEX 内核（NVIC/SysTick）",
+  "intro": "Cortex-M3 内核外设：NVIC 中断优先级管理与 SysTick 系统滴答定时器，所有中断驱动的程序都离不开它们。",
+  "entries": [
+    {
+      "name": "HAL_NVIC_SetPriorityGrouping",
+      "sig": "void HAL_NVIC_SetPriorityGrouping(uint32_t PriorityGroup)",
+      "cat": "NVIC 配置",
+      "desc": "设置中断优先级分组：决定 4 位优先级里抢占优先级和子优先级（响应优先级）各占几位。整个工程只允许设置一次，HAL_Init 默认 NVIC_PRIORITYGROUP_4（4 位全是抢占优先级）。",
+      "params": [["PriorityGroup", "分组方案 NVIC_PRIORITYGROUP_0 ~ NVIC_PRIORITYGROUP_4"]],
+      "ex": "HAL_NVIC_SetPriorityGrouping(NVIC_PRIORITYGROUP_2);\n// 2 位抢占优先级(0~3) + 2 位子优先级(0~3)",
+      "tip": "全工程分组必须统一，中途修改会让已配置的中断优先级解释错乱；F103 只有 4 位优先级，共 16 级。",
+      "rel": ["HAL_NVIC_SetPriority"]
+    },
+    {
+      "name": "HAL_NVIC_SetPriority",
+      "sig": "void HAL_NVIC_SetPriority(IRQn_Type IRQn, uint32_t PreemptPriority, uint32_t SubPriority)",
+      "cat": "NVIC 配置",
+      "desc": "设置指定中断的抢占优先级和子优先级。抢占优先级高的中断可以打断正在执行的低优先级中断（嵌套）；抢占相同时子优先级只决定排队先后，不能嵌套。数值越小优先级越高。",
+      "params": [["IRQn", "中断号，如 USART1_IRQn"], ["PreemptPriority", "抢占优先级 0~15"], ["SubPriority", "子优先级 0~15"]],
+      "ex": "HAL_NVIC_SetPriority(USART1_IRQn, 1, 0);\nHAL_NVIC_EnableIRQ(USART1_IRQn);",
+      "tip": "设完优先级别忘了 EnableIRQ，两步都做完中断才生效；想在中断里用 HAL_Delay，SysTick 的抢占优先级必须不低于（数值不大于）当前中断。",
+      "rel": ["HAL_NVIC_EnableIRQ", "HAL_NVIC_SetPriorityGrouping"]
+    },
+    {
+      "name": "HAL_NVIC_EnableIRQ",
+      "sig": "void HAL_NVIC_EnableIRQ(IRQn_Type IRQn)",
+      "cat": "NVIC 配置",
+      "desc": "在 NVIC 中使能（开闸）指定外设中断。外设自己的中断使能位（如 UART 的 RXNEIE）和这个 NVIC 总开关是串联关系，两个都开中断才真正进得来。",
+      "params": [["IRQn", "中断号，如 EXTI0_IRQn、TIM2_IRQn"]],
+      "ex": "HAL_NVIC_SetPriority(EXTI0_IRQn, 2, 0);\nHAL_NVIC_EnableIRQ(EXTI0_IRQn);  // 使能外部中断 0",
+      "tip": "HAL_UART_Receive_IT 这类函数只开外设侧的中断位，NVIC 这侧仍要本函数；只调一边是最常见的「中断不触发」原因。",
+      "rel": ["HAL_NVIC_SetPriority", "HAL_NVIC_DisableIRQ"]
+    },
+    {
+      "name": "HAL_NVIC_DisableIRQ",
+      "sig": "void HAL_NVIC_DisableIRQ(IRQn_Type IRQn)",
+      "cat": "NVIC 配置",
+      "desc": "在 NVIC 中关闭指定中断（挂起状态保留）。用于临时屏蔽某个中断源，或外设反初始化时彻底关掉它。",
+      "params": [["IRQn", "中断号"]],
+      "ex": "HAL_NVIC_DisableIRQ(USART1_IRQn);  // 屏蔽串口 1 中断",
+      "tip": "关闭期间外设仍可能把挂起位置 1，重新 Enable 后会立刻补触发一次；不想补触发就先 ClearPendingIRQ。",
+      "rel": ["HAL_NVIC_EnableIRQ", "HAL_NVIC_ClearPendingIRQ"]
+    },
+    {
+      "name": "HAL_NVIC_SystemReset",
+      "sig": "void HAL_NVIC_SystemReset(void)",
+      "cat": "系统控制",
+      "desc": "触发软件复位，CPU 从复位向量重新启动，效果类似按一下复位键。常用于固件升级完成、参数写入后重启，或不依赖看门狗主动复位。",
+      "params": [],
+      "ex": "if (need_reboot) {\n  HAL_NVIC_SystemReset();  // 软件复位，不会返回\n}",
+      "tip": "它复位内核与系统，但片上外设寄存器不一定全部回到默认值，且复位来源标志会记下 SFTRST；调用后本函数不返回。",
+      "rel": ["HAL_RCC_DeInit"]
+    },
+    {
+      "name": "HAL_NVIC_GetPriority",
+      "sig": "void HAL_NVIC_GetPriority(IRQn_Type IRQn, uint32_t PriorityGroup, uint32_t* pPreemptPriority, uint32_t* pSubPriority)",
+      "cat": "NVIC 查询",
+      "desc": "读取指定中断当前的抢占优先级和子优先级。调试时用来确认优先级是否真的按预期写进去了。",
+      "params": [["IRQn", "中断号"], ["PriorityGroup", "当前使用的优先级分组"], ["pPreemptPriority", "输出：抢占优先级"], ["pSubPriority", "输出：子优先级"]],
+      "ex": "uint32_t pre, sub;\nHAL_NVIC_GetPriority(USART1_IRQn, NVIC_GetPriorityGrouping(), &pre, &sub);",
+      "tip": "PriorityGroup 参数必须传当前实际分组（可用 NVIC_GetPriorityGrouping 取），否则拆分出的抢占/子优先级是错的。",
+      "rel": ["HAL_NVIC_SetPriority"]
+    },
+    {
+      "name": "HAL_NVIC_GetPendingIRQ",
+      "sig": "uint32_t HAL_NVIC_GetPendingIRQ(IRQn_Type IRQn)",
+      "cat": "NVIC 查询",
+      "desc": "查询指定中断是否有挂起（已触发但尚未执行）的请求。可用于轮询判断中断是否发生过，或处理前确认状态。",
+      "params": [["IRQn", "中断号"]],
+      "ret": "1 有挂起 / 0 无挂起",
+      "ex": "if (HAL_NVIC_GetPendingIRQ(EXTI0_IRQn)) {\n  HAL_NVIC_ClearPendingIRQ(EXTI0_IRQn);\n}",
+      "tip": "外设内部的中断标志位和 NVIC 挂起位是两套东西，清挂起通常两边都要处理。",
+      "rel": ["HAL_NVIC_ClearPendingIRQ", "HAL_NVIC_SetPendingIRQ"]
+    },
+    {
+      "name": "HAL_NVIC_SetPendingIRQ",
+      "sig": "void HAL_NVIC_SetPendingIRQ(IRQn_Type IRQn)",
+      "cat": "NVIC 查询",
+      "desc": "用软件把指定中断置为挂起状态，等效于该中断被触发一次。可用于软件触发中断做自测，或在合适时机补处理屏蔽期间错过的事件。",
+      "params": [["IRQn", "中断号"]],
+      "ex": "HAL_NVIC_SetPendingIRQ(EXTI0_IRQn);  // 软件触发一次外部中断 0",
+      "tip": "前提是该中断已在 NVIC 使能，否则只是挂起而不会执行；它和真实硬件触发走的是同一个入口。",
+      "rel": ["HAL_NVIC_GetPendingIRQ", "HAL_NVIC_ClearPendingIRQ"]
+    },
+    {
+      "name": "HAL_NVIC_ClearPendingIRQ",
+      "sig": "void HAL_NVIC_ClearPendingIRQ(IRQn_Type IRQn)",
+      "cat": "NVIC 查询",
+      "desc": "清除指定中断在 NVIC 中的挂起位。典型用法：使能中断之前先清一次，避免外设上电瞬间误触发留下的挂起，导致一使能就莫名其妙进一次中断。",
+      "params": [["IRQn", "中断号"]],
+      "ex": "HAL_NVIC_ClearPendingIRQ(EXTI0_IRQn);  // 清掉残留挂起\nHAL_NVIC_EnableIRQ(EXTI0_IRQn);",
+      "tip": "它只清 NVIC 侧的挂起位；外设自己的中断标志（如 UART 的 RXNE）还要用对应的 __HAL_*_CLEAR_FLAG 宏清。",
+      "rel": ["HAL_NVIC_GetPendingIRQ", "HAL_NVIC_EnableIRQ"]
+    },
+    {
+      "name": "HAL_NVIC_GetActive",
+      "sig": "uint32_t HAL_NVIC_GetActive(IRQn_Type IRQn)",
+      "cat": "NVIC 查询",
+      "desc": "查询指定中断当前是否正在执行（Active 状态）。调试复杂的中断嵌套时，用来确认某个中断是否正被服务。",
+      "params": [["IRQn", "中断号"]],
+      "ret": "1 正在执行 / 0 未执行",
+      "ex": "if (HAL_NVIC_GetActive(USART1_IRQn)) {\n  /* 串口 1 的中断服务程序正在运行 */\n}",
+      "tip": "中断返回后 Active 由硬件自动清除，一般只在调试或特殊同步场景才用，正常业务代码很少需要。",
+      "rel": ["HAL_NVIC_GetPendingIRQ"]
+    },
+    {
+      "name": "HAL_SYSTICK_Config",
+      "sig": "uint32_t HAL_SYSTICK_Config(uint32_t TicksNumb)",
+      "cat": "SysTick",
+      "desc": "配置 SysTick 每 TicksNumb 个时钟周期产生一次中断。HAL_InitTick 内部就是用它实现 1ms 时基（HCLK÷1000）。想自制不同周期的系统节拍时可以直接调用。",
+      "params": [["TicksNumb", "两次中断之间的时钟周期数，1 ~ 0xFFFFFF"]],
+      "ret": "0 成功 / 1 失败（参数超出 24 位范围）",
+      "ex": "/* HCLK = 72MHz，72000 个周期 = 1ms */\nHAL_SYSTICK_Config(72000);",
+      "tip": "HAL 的 uwTick 时基已经占用 SysTick，自己重配后 HAL_Delay 的基准跟着变；重装寄存器只有 24 位，最大 0xFFFFFF。",
+      "rel": ["HAL_SYSTICK_CLKSourceConfig", "HAL_InitTick"]
+    },
+    {
+      "name": "HAL_SYSTICK_CLKSourceConfig",
+      "sig": "void HAL_SYSTICK_CLKSourceConfig(uint32_t CLKSource)",
+      "cat": "SysTick",
+      "desc": "选择 SysTick 的时钟来源：HCLK 或 HCLK÷8，HAL 默认用 HCLK（72MHz）。需要更长的单次计时间隔或配合低功耗时可以切到 8 分频。",
+      "params": [["CLKSource", "SYSTICK_CLKSOURCE_HCLK 或 SYSTICK_CLKSOURCE_HCLK_DIV8"]],
+      "ex": "HAL_SYSTICK_CLKSourceConfig(SYSTICK_CLKSOURCE_HCLK);  // 用 72MHz",
+      "tip": "改完时钟源必须重配重装值（HAL_SYSTICK_Config），否则中断周期直接变成原来的 8 倍或 1/8。",
+      "rel": ["HAL_SYSTICK_Config"]
+    },
+    {
+      "name": "HAL_SYSTICK_IRQHandler",
+      "sig": "void HAL_SYSTICK_IRQHandler(void)",
+      "cat": "SysTick",
+      "desc": "SysTick 中断的 HAL 处理函数，由启动文件里的 SysTick_Handler 调用。它递增 uwTick 并调用回调 HAL_SYSTICK_Callback。CubeMX 工程已经自动接好，一般不需要手动调用。",
+      "params": [],
+      "ex": "void SysTick_Handler(void)\n{\n  HAL_SYSTICK_IRQHandler();  // 交给 HAL 处理\n}",
+      "tip": "自己手写裸 SysTick_Handler 而不调它，uwTick 就不走了，HAL_Delay 立刻失效——这点和忘调 HAL_IncTick 是同一个坑。",
+      "rel": ["HAL_SYSTICK_Callback", "HAL_IncTick"]
+    },
+    {
+      "name": "HAL_SYSTICK_Callback",
+      "sig": "void HAL_SYSTICK_Callback(void)",
+      "cat": "SysTick",
+      "desc": "SysTick 每 1ms 触发一次的弱（weak）回调，由 HAL_SYSTICK_IRQHandler 调用。重写它可以把周期任务挂到系统节拍上，比如软件计时器、按键扫描。",
+      "params": [],
+      "ex": "void HAL_SYSTICK_Callback(void)\n{\n  static uint16_t cnt = 0;\n  if (++cnt >= 1000) {  // 凑够 1000ms\n    cnt = 0;\n    /* 每秒执行的任务 */\n  }\n}",
+      "tip": "它运行在中断上下文，务必短小快速；严禁在里面调 HAL_Delay 或阻塞式收发，否则系统直接卡死。",
+      "rel": ["HAL_SYSTICK_IRQHandler", "HAL_IncTick"]
+    }
+  ]
+}

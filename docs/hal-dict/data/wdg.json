@@ -1,0 +1,81 @@
+{
+  "module": "WDG",
+  "title": "看门狗 IWDG + WWDG",
+  "intro": "STM32F1 有两个看门狗：IWDG 独立看门狗由内部 LSI 驱动、启动后无法关闭，用于程序跑飞时自动复位；WWDG 窗口看门狗挂在 APB1 上，必须在时间窗内喂狗，能发现程序时序异常。",
+  "entries": [
+    {
+      "name": "HAL_IWDG_Init",
+      "sig": "HAL_StatusTypeDef HAL_IWDG_Init(IWDG_HandleTypeDef *hiwdg)",
+      "cat": "独立看门狗 IWDG",
+      "desc": "配置并立即启动独立看门狗：写入分频系数和重装载值后，IWDG 马上开始倒计时，超时未喂狗就复位 MCU。产品出厂前打开它，可保证程序死机后自动重启。",
+      "params": [["hiwdg", "IWDG 句柄，填好 Instance、Init.Prescaler、Init.Reload"]],
+      "ret": "HAL_OK / HAL_TIMEOUT",
+      "ex": "hiwdg.Instance = IWDG;\nhiwdg.Init.Prescaler = IWDG_PRESCALER_64;  // LSI 约 40kHz / 64 = 625Hz\nhiwdg.Init.Reload = 625;                   // 约 1 秒超时\nHAL_IWDG_Init(&hiwdg);",
+      "tip": "IWDG 一旦启动就停不掉，只能按时喂；调试时用 __HAL_DBGMCU_FREEZE_IWDG() 让内核 halted 时冻结计数，否则单步调试会不断复位。",
+      "rel": ["HAL_IWDG_Refresh"]
+    },
+    {
+      "name": "HAL_IWDG_Refresh",
+      "sig": "HAL_StatusTypeDef HAL_IWDG_Refresh(IWDG_HandleTypeDef *hiwdg)",
+      "cat": "独立看门狗 IWDG",
+      "desc": "喂狗：把 IWDG 计数器重载回 Reload 值重新开始倒计时。主循环必须在超时周期内执行到它，否则 MCU 立即复位。",
+      "params": [["hiwdg", "IWDG 句柄"]],
+      "ret": "HAL_OK",
+      "ex": "while (1) {\n  DoWork();                    // 正常任务\n  HAL_IWDG_Refresh(&hiwdg);    // 1 秒内必须执行到\n}",
+      "tip": "LSI 是约 40kHz 的粗时钟，实际超时会偏差，喂狗周期别卡在理论边界上，留 30% 以上余量。",
+      "rel": ["HAL_IWDG_Init"]
+    },
+    {
+      "name": "HAL_WWDG_Init",
+      "sig": "HAL_StatusTypeDef HAL_WWDG_Init(WWDG_HandleTypeDef *hwwdg)",
+      "cat": "窗口看门狗 WWDG",
+      "desc": "配置并启动窗口看门狗：设置分频、窗口值、计数初值和提前唤醒中断（EWI）。计数器从 Counter 减到 0x3F 时复位；与 IWDG 不同，在计数器仍大于 Window 时喂狗也会复位，因此能抓住程序跑太快/乱序这类故障。",
+      "params": [["hwwdg", "WWDG 句柄，填好 Instance、Prescaler、Window、Counter、EWIMode"]],
+      "ret": "HAL_OK",
+      "ex": "hwwdg.Instance = WWDG;\nhwwdg.Init.Prescaler = WWDG_PRESCALER_8;  // PCLK1 36MHz/4096/8，约 0.91ms/格\nhwwdg.Init.Window = 0x50;                  // 窗口上限 80\nhwwdg.Init.Counter = 0x7F;                 // 计数初值 127\nhwwdg.Init.EWIMode = WWDG_EWI_ENABLE;      // 使能提前唤醒中断\nHAL_WWDG_Init(&hwwdg);",
+      "tip": "C8T6 上 PCLK1=36MHz，这组参数的可喂窗口约为启动后 43ms~58ms；Window 和 Counter 都必须在 0x40~0x7F 之间。",
+      "rel": ["HAL_WWDG_Refresh", "HAL_WWDG_MspInit"]
+    },
+    {
+      "name": "HAL_WWDG_Refresh",
+      "sig": "HAL_StatusTypeDef HAL_WWDG_Refresh(WWDG_HandleTypeDef *hwwdg)",
+      "cat": "窗口看门狗 WWDG",
+      "desc": "在窗口期内喂狗：把计数器重载为初始化时的 Counter 值。必须在计数器减到 Window 值以下、且尚未到 0x3F 时调用，早喂或晚喂都会导致复位。",
+      "params": [["hwwdg", "WWDG 句柄"]],
+      "ret": "HAL_OK / HAL_ERROR（在窗口外喂狗）",
+      "ex": "if (HAL_WWDG_Refresh(&hwwdg) != HAL_OK) {\n  // 喂早了：说明程序时序已乱，即将复位\n}",
+      "tip": "F1 的 Refresh 不需要传计数值（HAL 用 Init.Counter 重载）；返回值要检查，HAL_ERROR 就是“喂早了”的报警。",
+      "rel": ["HAL_WWDG_Init", "HAL_WWDG_EarlyWakeupCallback"]
+    },
+    {
+      "name": "HAL_WWDG_IRQHandler",
+      "sig": "void HAL_WWDG_IRQHandler(WWDG_HandleTypeDef *hwwdg)",
+      "cat": "WWDG 中断",
+      "desc": "WWDG 提前唤醒中断（EWI）的处理函数：清 EWIF 标志并回调 EarlyWakeupCallback。放进启动文件的 WWDG_IRQHandler 里即可。",
+      "params": [["hwwdg", "WWDG 句柄"]],
+      "ex": "void WWDG_IRQHandler(void)\n{\n  HAL_WWDG_IRQHandler(&hwwdg);\n}",
+      "tip": "需在 NVIC 使能 WWDG_IRQn（CubeMX 勾选 WWDG global interrupt 会自动生成），否则 EWI 触发也进不了中断。",
+      "rel": ["HAL_WWDG_EarlyWakeupCallback"]
+    },
+    {
+      "name": "HAL_WWDG_EarlyWakeupCallback",
+      "sig": "void HAL_WWDG_EarlyWakeupCallback(WWDG_HandleTypeDef *hwwdg)",
+      "cat": "WWDG 中断",
+      "desc": "计数器减到 0x40 时触发的提前唤醒回调——这是复位前最后一次机会。通常在这里赶紧喂狗自救，或者保存关键现场/写日志后再让系统复位。",
+      "params": [["hwwdg", "WWDG 句柄"]],
+      "ex": "void HAL_WWDG_EarlyWakeupCallback(WWDG_HandleTypeDef *hwwdg)\n{\n  HAL_WWDG_Refresh(hwwdg);  // 复位前最后一次喂狗\n}",
+      "tip": "EWI 触发后约一个计数周期（示例配置约 0.9ms）就会复位，回调里只能放极短的操作。",
+      "rel": ["HAL_WWDG_IRQHandler", "HAL_WWDG_Refresh"]
+    },
+    {
+      "name": "HAL_WWDG_MspInit",
+      "sig": "void HAL_WWDG_MspInit(WWDG_HandleTypeDef *hwwdg)",
+      "cat": "窗口看门狗 WWDG",
+      "desc": "WWDG 的底层初始化弱回调，由 HAL_WWDG_Init 自动调用，负责开 WWDG 时钟、配置并使能 NVIC。CubeMX 会在 stm32f1xx_hal_msp.c 中自动生成；手写工程需要自己实现。",
+      "params": [["hwwdg", "WWDG 句柄"]],
+      "ex": "void HAL_WWDG_MspInit(WWDG_HandleTypeDef *hwwdg)\n{\n  __HAL_RCC_WWDG_CLK_ENABLE();          // WWDG 在 APB1 上\n  HAL_NVIC_SetPriority(WWDG_IRQn, 0, 0);\n  HAL_NVIC_EnableIRQ(WWDG_IRQn);\n}",
+      "tip": "最常见错误是忘了 __HAL_RCC_WWDG_CLK_ENABLE()，时钟没开时寄存器写了没反应，看门狗根本不工作。",
+      "rel": ["HAL_WWDG_Init"]
+    }
+  ]
+}

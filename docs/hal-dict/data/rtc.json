@@ -1,0 +1,190 @@
+{
+  "module": "RTC",
+  "title": "RTC 实时时钟",
+  "intro": "STM32F1 的 RTC 本质上是一个 32 位秒计数器，由备份域供电、掉电后靠 VBAT 继续走时；日期由 HAL 软件维护，本模块还包含备份寄存器（BKP）的读写。",
+  "entries": [
+    {
+      "name": "HAL_RTC_Init",
+      "sig": "HAL_StatusTypeDef HAL_RTC_Init(RTC_HandleTypeDef *hrtc)",
+      "cat": "初始化",
+      "desc": "初始化 RTC 外设：配置异步预分频系数和输出引脚信号。系统首次启动时调用一次；若备份域标记显示 RTC 已配置过，应跳过以免重置时间。调用前必须先开 PWR/BKP 时钟并允许备份域访问。",
+      "params": [["hrtc", "RTC 句柄，需先填好 Instance 和 Init"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_TIMEOUT",
+      "ex": "__HAL_RCC_PWR_CLK_ENABLE();   // 开 PWR 时钟\n__HAL_RCC_BKP_CLK_ENABLE();   // 开 BKP 时钟\nHAL_PWR_EnableBkUpAccess();   // 允许写备份域\nhrtc.Instance = RTC;\nhrtc.Init.AsynchPrediv = RTC_AUTO_1_SECOND;  // 自动配成 1 秒时基\nhrtc.Init.OutPut = RTC_OUTPUTSOURCE_NONE;\nHAL_RTC_Init(&hrtc);",
+      "tip": "AsynchPrediv 直接填 RTC_AUTO_1_SECOND 最省心，HAL 会按 RTC 时钟源（常用 LSE 32.768kHz）自动算分频值。",
+      "rel": ["HAL_RTC_DeInit", "HAL_PWR_EnableBkUpAccess"]
+    },
+    {
+      "name": "HAL_RTC_DeInit",
+      "sig": "HAL_StatusTypeDef HAL_RTC_DeInit(RTC_HandleTypeDef *hrtc)",
+      "cat": "初始化",
+      "desc": "把 RTC 外设复位到默认状态，清除预分频和计数配置。只有确实要彻底重新配置 RTC 时才用，日常开发很少调用。",
+      "params": [["hrtc", "RTC 句柄"]],
+      "ret": "HAL_OK / HAL_TIMEOUT",
+      "tip": "普通复位后 RTC 仍在走时，不要习惯性 DeInit 再 Init，那样会把正在走的时间清掉。",
+      "rel": ["HAL_RTC_Init"]
+    },
+    {
+      "name": "HAL_RTC_SetTime",
+      "sig": "HAL_StatusTypeDef HAL_RTC_SetTime(RTC_HandleTypeDef *hrtc, RTC_TimeTypeDef *sTime, uint32_t Format)",
+      "cat": "时间与日期",
+      "desc": "设置当前时间（时:分:秒）。本质是把时间折算成秒数写入 32 位计数器，之后计数器每秒加一，掉电由 VBAT 保持。首次使用或校准时调用。",
+      "params": [["hrtc", "RTC 句柄"], ["sTime", "时间结构体指针（输入）"], ["Format", "RTC_FORMAT_BIN 二进制 或 RTC_FORMAT_BCD"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_TIMEOUT",
+      "ex": "RTC_TimeTypeDef t = {0};\nt.Hours = 12; t.Minutes = 30; t.Seconds = 0;\nHAL_RTC_SetTime(&hrtc, &t, RTC_FORMAT_BIN);",
+      "tip": "F1 的 RTC 没有日历寄存器，SetTime 只改秒计数器；日期要另外用 HAL_RTC_SetDate 设置。",
+      "rel": ["HAL_RTC_GetTime", "HAL_RTC_SetDate"]
+    },
+    {
+      "name": "HAL_RTC_GetTime",
+      "sig": "HAL_StatusTypeDef HAL_RTC_GetTime(RTC_HandleTypeDef *hrtc, RTC_TimeTypeDef *sTime, uint32_t Format)",
+      "cat": "时间与日期",
+      "desc": "读取当前时间。除了读出时:分:秒，HAL 还在此函数内部检测秒计数器是否跨天并自动翻转日期，因此它是读日期的前置步骤。主循环里每秒刷一次显示就用它。",
+      "params": [["hrtc", "RTC 句柄"], ["sTime", "时间结构体指针（输出）"], ["Format", "RTC_FORMAT_BIN 二进制 或 RTC_FORMAT_BCD"]],
+      "ret": "HAL_OK / HAL_ERROR",
+      "ex": "RTC_TimeTypeDef now;\nHAL_RTC_GetTime(&hrtc, &now, RTC_FORMAT_BIN);\nprintf(\"%02d:%02d:%02d\\r\\n\", now.Hours, now.Minutes, now.Seconds);",
+      "tip": "F1 必须先 GetTime 再 GetDate（日期靠 GetTime 内部翻转维护），顺序反了日期会停在昨天。",
+      "rel": ["HAL_RTC_SetTime", "HAL_RTC_GetDate"]
+    },
+    {
+      "name": "HAL_RTC_SetDate",
+      "sig": "HAL_StatusTypeDef HAL_RTC_SetDate(RTC_HandleTypeDef *hrtc, RTC_DateTypeDef *sDate, uint32_t Format)",
+      "cat": "时间与日期",
+      "desc": "设置日期（年/月/日/星期）。日期并不存于 RTC 硬件，而是保存在句柄的 DateToUpdate 成员里，由 HAL 软件随秒计数器跨天自动推进。设时间后通常紧接着设日期。",
+      "params": [["hrtc", "RTC 句柄"], ["sDate", "日期结构体指针（输入）"], ["Format", "RTC_FORMAT_BIN 二进制 或 RTC_FORMAT_BCD"]],
+      "ret": "HAL_OK / HAL_ERROR",
+      "ex": "RTC_DateTypeDef d = {0};\nd.Year = 26; d.Month = 7; d.Date = 20; d.WeekDay = RTC_WEEKDAY_MONDAY;\nHAL_RTC_SetDate(&hrtc, &d, RTC_FORMAT_BIN);",
+      "tip": "日期存在 RAM 句柄里，主电源掉电就丢；需要掉电保持日期的产品，得自己把日期存进备份寄存器或 Flash。",
+      "rel": ["HAL_RTC_GetDate", "HAL_RTC_SetTime"]
+    },
+    {
+      "name": "HAL_RTC_GetDate",
+      "sig": "HAL_StatusTypeDef HAL_RTC_GetDate(RTC_HandleTypeDef *hrtc, RTC_DateTypeDef *sDate, uint32_t Format)",
+      "cat": "时间与日期",
+      "desc": "读取当前日期。读出的是 HAL 软件维护的日期，必须在同一次读取流程中紧跟 HAL_RTC_GetTime 调用，才能保证跨天时刻数据一致。",
+      "params": [["hrtc", "RTC 句柄"], ["sDate", "日期结构体指针（输出）"], ["Format", "RTC_FORMAT_BIN 二进制 或 RTC_FORMAT_BCD"]],
+      "ret": "HAL_OK / HAL_ERROR",
+      "ex": "RTC_TimeTypeDef t; RTC_DateTypeDef d;\nHAL_RTC_GetTime(&hrtc, &t, RTC_FORMAT_BIN);  // 必须先读时间\nHAL_RTC_GetDate(&hrtc, &d, RTC_FORMAT_BIN);\nprintf(\"20%02d-%02d-%02d\\r\\n\", d.Year, d.Month, d.Date);",
+      "tip": "Year 只有 0~99 两位，显示时记得自己补前两位（如 20）。",
+      "rel": ["HAL_RTC_GetTime", "HAL_RTC_SetDate"]
+    },
+    {
+      "name": "HAL_RTC_SetAlarm",
+      "sig": "HAL_StatusTypeDef HAL_RTC_SetAlarm(RTC_HandleTypeDef *hrtc, RTC_AlarmTypeDef *sAlarm, uint32_t Format)",
+      "cat": "闹钟",
+      "desc": "设置闹钟（不产生中断），秒计数器走到闹钟值时置位闹钟标志。F1 只有一个闹钟 RTC_ALARM_A，常配合 HAL_RTC_PollForAlarmAEvent 阻塞等待。",
+      "params": [["hrtc", "RTC 句柄"], ["sAlarm", "闹钟结构体指针（AlarmTime + Alarm）"], ["Format", "RTC_FORMAT_BIN 二进制 或 RTC_FORMAT_BCD"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_TIMEOUT",
+      "ex": "RTC_AlarmTypeDef a = {0};\na.AlarmTime.Hours = 7; a.AlarmTime.Minutes = 0; a.AlarmTime.Seconds = 0;\na.Alarm = RTC_ALARM_A;\nHAL_RTC_SetAlarm(&hrtc, &a, RTC_FORMAT_BIN);",
+      "tip": "F1 闹钟只有时:分:秒没有日期，本质是计数器匹配；想“每天 7 点响”要在触发后重新设置下一次。",
+      "rel": ["HAL_RTC_SetAlarm_IT", "HAL_RTC_PollForAlarmAEvent"]
+    },
+    {
+      "name": "HAL_RTC_SetAlarm_IT",
+      "sig": "HAL_StatusTypeDef HAL_RTC_SetAlarm_IT(RTC_HandleTypeDef *hrtc, RTC_AlarmTypeDef *sAlarm, uint32_t Format)",
+      "cat": "闹钟",
+      "desc": "设置闹钟并使能中断，时间到则触发 RTC_Alarm_IRQn。闹钟事件接在 EXTI 线 17 上，因此还能把 MCU 从 STOP/STANDBY 中唤醒，是低功耗定时唤醒的标配做法。",
+      "params": [["hrtc", "RTC 句柄"], ["sAlarm", "闹钟结构体指针（AlarmTime + Alarm）"], ["Format", "RTC_FORMAT_BIN 二进制 或 RTC_FORMAT_BCD"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_TIMEOUT",
+      "ex": "RTC_AlarmTypeDef a = {0};\na.AlarmTime.Seconds = 30;  // 30 秒后触发（示例）\na.Alarm = RTC_ALARM_A;\nHAL_RTC_SetAlarm_IT(&hrtc, &a, RTC_FORMAT_BIN);\nHAL_NVIC_SetPriority(RTC_Alarm_IRQn, 1, 0);\nHAL_NVIC_EnableIRQ(RTC_Alarm_IRQn);",
+      "tip": "别忘了在 NVIC 使能 RTC_Alarm_IRQn，并在中断函数里调 HAL_RTC_AlarmIRQHandler，否则中断进不来或标志清不掉。",
+      "rel": ["HAL_RTC_AlarmIRQHandler", "HAL_RTC_AlarmAEventCallback"]
+    },
+    {
+      "name": "HAL_RTC_DeactivateAlarm",
+      "sig": "HAL_StatusTypeDef HAL_RTC_DeactivateAlarm(RTC_HandleTypeDef *hrtc, uint32_t Alarm)",
+      "cat": "闹钟",
+      "desc": "关闭指定闹钟及其中断。临时取消闹钟时用，之后可随时再 SetAlarm 重新打开。",
+      "params": [["hrtc", "RTC 句柄"], ["Alarm", "闹钟编号，F1 只能填 RTC_ALARM_A"]],
+      "ret": "HAL_OK / HAL_TIMEOUT",
+      "ex": "HAL_RTC_DeactivateAlarm(&hrtc, RTC_ALARM_A);  // 取消闹钟",
+      "tip": "F1 只有一个闹钟，Alarm 参数固定传 RTC_ALARM_A，传别的值会直接返回错误。",
+      "rel": ["HAL_RTC_SetAlarm"]
+    },
+    {
+      "name": "HAL_RTC_GetAlarm",
+      "sig": "HAL_StatusTypeDef HAL_RTC_GetAlarm(RTC_HandleTypeDef *hrtc, RTC_AlarmTypeDef *sAlarm, uint32_t Alarm, uint32_t Format)",
+      "cat": "闹钟",
+      "desc": "读出当前设置的闹钟时间。调试时确认闹钟配置，或在界面上回显闹钟设置时使用。",
+      "params": [["hrtc", "RTC 句柄"], ["sAlarm", "闹钟结构体指针（输出）"], ["Alarm", "RTC_ALARM_A"], ["Format", "RTC_FORMAT_BIN 二进制 或 RTC_FORMAT_BCD"]],
+      "ret": "HAL_OK / HAL_ERROR",
+      "ex": "RTC_AlarmTypeDef a;\nHAL_RTC_GetAlarm(&hrtc, &a, RTC_ALARM_A, RTC_FORMAT_BIN);\nprintf(\"alarm=%02d:%02d:%02d\\r\\n\", a.AlarmTime.Hours, a.AlarmTime.Minutes, a.AlarmTime.Seconds);",
+      "tip": "读回的同样只有时:分:秒，F1 闹钟没有日期字段。",
+      "rel": ["HAL_RTC_SetAlarm"]
+    },
+    {
+      "name": "HAL_RTC_AlarmIRQHandler",
+      "sig": "void HAL_RTC_AlarmIRQHandler(RTC_HandleTypeDef *hrtc)",
+      "cat": "闹钟中断",
+      "desc": "RTC 闹钟中断的总处理函数：清闹钟标志和 EXTI 挂起位，然后回调 AlarmAEventCallback。把它放进启动文件的 RTC_Alarm_IRQHandler 里即可，不要自己在中断里清标志。",
+      "params": [["hrtc", "RTC 句柄"]],
+      "ex": "void RTC_Alarm_IRQHandler(void)\n{\n  HAL_RTC_AlarmIRQHandler(&hrtc);\n}",
+      "tip": "中断函数名必须与启动文件中的 RTC_Alarm_IRQHandler 逐字一致（注意 Alarm 的 A 大写），拼错就进不来。",
+      "rel": ["HAL_RTC_AlarmAEventCallback", "HAL_RTC_SetAlarm_IT"]
+    },
+    {
+      "name": "HAL_RTC_AlarmAEventCallback",
+      "sig": "void HAL_RTC_AlarmAEventCallback(RTC_HandleTypeDef *hrtc)",
+      "cat": "闹钟中断",
+      "desc": "闹钟 A 触发时的弱定义回调，由 AlarmIRQHandler 调用。在用户代码里重写它，放闹钟到点要干的事：翻转 LED、置标志位、设置下一次闹钟等。",
+      "params": [["hrtc", "RTC 句柄"]],
+      "ex": "void HAL_RTC_AlarmAEventCallback(RTC_HandleTypeDef *hrtc)\n{\n  HAL_GPIO_TogglePin(GPIOC, GPIO_PIN_13);  // 闹钟到点翻转 LED\n}",
+      "tip": "回调运行在中断上下文，别做长延时、大量 printf 等耗时操作，设个标志位回主循环处理最稳妥。",
+      "rel": ["HAL_RTC_AlarmIRQHandler", "HAL_RTC_SetAlarm_IT"]
+    },
+    {
+      "name": "HAL_RTC_PollForAlarmAEvent",
+      "sig": "HAL_StatusTypeDef HAL_RTC_PollForAlarmAEvent(RTC_HandleTypeDef *hrtc, uint32_t Timeout)",
+      "cat": "闹钟",
+      "desc": "以阻塞轮询方式等待闹钟 A 事件，Timeout 单位毫秒。配合非中断版 HAL_RTC_SetAlarm 使用，适合顺序执行的简单程序。",
+      "params": [["hrtc", "RTC 句柄"], ["Timeout", "超时时间（毫秒），HAL_MAX_DELAY 表示一直等"]],
+      "ret": "HAL_OK（等到闹钟）/ HAL_TIMEOUT（超时）",
+      "ex": "HAL_RTC_SetAlarm(&hrtc, &a, RTC_FORMAT_BIN);\nif (HAL_RTC_PollForAlarmAEvent(&hrtc, 10000) == HAL_OK) {\n  // 10 秒内等到了闹钟\n}",
+      "tip": "阻塞期间 CPU 干不了别的活，实际项目大多改用 SetAlarm_IT 中断方式。",
+      "rel": ["HAL_RTC_SetAlarm"]
+    },
+    {
+      "name": "HAL_RTC_WaitForSynchro",
+      "sig": "HAL_StatusTypeDef HAL_RTC_WaitForSynchro(RTC_HandleTypeDef *hrtc)",
+      "cat": "状态与同步",
+      "desc": "等待 RTC 计数器/分频器寄存器与 APB1 时钟域同步。RTC 核工作在备份域，上电复位或从低功耗模式唤醒后寄存器可能尚未同步，直接读时间会拿到旧值。",
+      "params": [["hrtc", "RTC 句柄"]],
+      "ret": "HAL_OK / HAL_TIMEOUT",
+      "ex": "HAL_RTC_WaitForSynchro(&hrtc);  // 唤醒后先同步\nHAL_RTC_GetTime(&hrtc, &t, RTC_FORMAT_BIN);",
+      "tip": "HAL_RTC_SetTime/SetDate/SetAlarm 内部已自动等待同步，只有绕过 HAL 裸读寄存器前才需要手动调用。",
+      "rel": ["HAL_RTC_GetState", "HAL_RTC_GetTime"]
+    },
+    {
+      "name": "HAL_RTC_GetState",
+      "sig": "HAL_RTCStateTypeDef HAL_RTC_GetState(RTC_HandleTypeDef *hrtc)",
+      "cat": "状态与同步",
+      "desc": "查询 RTC 句柄当前状态：RESET、READY、BUSY、TIMEOUT、ERROR。调试 RTC 卡死或 SetTime 失败时，先看状态机停在哪一步。",
+      "params": [["hrtc", "RTC 句柄"]],
+      "ret": "HAL_RTCStateTypeDef 枚举值（如 HAL_RTC_STATE_READY）",
+      "ex": "if (HAL_RTC_GetState(&hrtc) == HAL_RTC_STATE_BUSY) {\n  // 上一次写操作还没完成，别急着再写\n}",
+      "tip": "若状态卡在 BUSY/TIMEOUT，多半是备份域访问没开（漏了 HAL_PWR_EnableBkUpAccess）或 RTC 时钟源没起振。",
+      "rel": ["HAL_RTC_WaitForSynchro"]
+    },
+    {
+      "name": "HAL_RTCEx_BKUPWrite",
+      "sig": "void HAL_RTCEx_BKUPWrite(RTC_HandleTypeDef *hrtc, uint32_t BackupRegister, uint32_t Data)",
+      "cat": "备份寄存器",
+      "desc": "往备份寄存器写数据。备份寄存器在备份域内，主电源掉电后由 VBAT 保持，常用来存“RTC 已初始化”标记、校准值或少量用户数据。C8T6（中容量）有 DR1~DR10 共 10 个。",
+      "params": [["hrtc", "RTC 句柄"], ["BackupRegister", "RTC_BKP_DR1 ~ RTC_BKP_DR10（中容量）"], ["Data", "要写的数据，低 16 位有效"]],
+      "ex": "HAL_RTCEx_BKUPWrite(&hrtc, RTC_BKP_DR1, 0xA5A5);  // 写入“已初始化”标记",
+      "tip": "硬件上每个备份寄存器只有 16 位，虽然参数是 uint32_t，高 16 位会被丢弃；写前同样要开备份域访问。",
+      "rel": ["HAL_RTCEx_BKUPRead", "HAL_PWR_EnableBkUpAccess"]
+    },
+    {
+      "name": "HAL_RTCEx_BKUPRead",
+      "sig": "uint32_t HAL_RTCEx_BKUPRead(RTC_HandleTypeDef *hrtc, uint32_t BackupRegister)",
+      "cat": "备份寄存器",
+      "desc": "读备份寄存器的值。典型用法：上电先读 DR1 的标记，若不等于自己写入的特征值（如 0xA5A5），说明首次上电或 VBAT 掉过电，需要重新设置时间日期。",
+      "params": [["hrtc", "RTC 句柄"], ["BackupRegister", "RTC_BKP_DR1 ~ RTC_BKP_DR10（中容量）"]],
+      "ret": "备份寄存器的值（低 16 位有效）",
+      "ex": "if (HAL_RTCEx_BKUPRead(&hrtc, RTC_BKP_DR1) != 0xA5A5) {\n  // 首次上电：设时间日期后写标记\n  HAL_RTC_SetTime(&hrtc, &t, RTC_FORMAT_BIN);\n  HAL_RTC_SetDate(&hrtc, &d, RTC_FORMAT_BIN);\n  HAL_RTCEx_BKUPWrite(&hrtc, RTC_BKP_DR1, 0xA5A5);\n}",
+      "tip": "只读备份寄存器不需要开备份域访问，但配套写入时需要；忘了 HAL_PWR_EnableBkUpAccess 是“写了读不回”的最常见原因。",
+      "rel": ["HAL_RTCEx_BKUPWrite", "HAL_PWR_EnableBkUpAccess"]
+    }
+  ]
+}

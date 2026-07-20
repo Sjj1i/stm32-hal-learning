@@ -1,0 +1,300 @@
+{
+  "module": "SPI",
+  "title": "SPI 总线通信",
+  "intro": "SPI 是高速全双工同步总线，常接 Flash、OLED、传感器等外设。以下词条以 SPI1 主机模式接 W25Qxx Flash 为例：PA5=SCK、PA6=MISO、PA7=MOSI、PA4=CS（软件控制）。",
+  "entries": [
+    {
+      "name": "HAL_SPI_Init",
+      "sig": "HAL_StatusTypeDef HAL_SPI_Init(SPI_HandleTypeDef *hspi)",
+      "cat": "初始化",
+      "desc": "按句柄 Init 字段配置 SPI 外设：主/从模式、数据位宽、时钟极性与相位（CPOL/CPHA）、NSS 管理、波特率分频等。使用 SPI 前的第一步，内部会回调 HAL_SPI_MspInit。",
+      "params": [["hspi", "SPI 句柄，如 &hspi1，Instance 设为 SPI1"]],
+      "ret": "HAL_OK 成功 / HAL_ERROR 参数非法",
+      "ex": "hspi1.Instance = SPI1;\nhspi1.Init.Mode = SPI_MODE_MASTER;\nhspi1.Init.Direction = SPI_DIRECTION_2LINES;\nhspi1.Init.DataSize = SPI_DATASIZE_8BIT;\nhspi1.Init.CLKPolarity = SPI_POLARITY_LOW;  // 模式 0，W25Qxx 支持\nhspi1.Init.CLKPhase = SPI_PHASE_1EDGE;\nhspi1.Init.NSS = SPI_NSS_SOFT;\nhspi1.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_8;  // 72M/8 = 9MHz",
+      "tip": "CPOL/CPHA 必须与从器件一致（W25Qxx 支持模式 0 和 3），配错会读出全 0xFF 或乱码。F1 的 SPI1 在 APB2（72MHz）、SPI2 在 APB1（36MHz），同样的分频值时钟差一倍。",
+      "rel": ["HAL_SPI_MspInit", "HAL_SPI_DeInit", "HAL_SPI_Transmit"]
+    },
+    {
+      "name": "HAL_SPI_DeInit",
+      "sig": "HAL_StatusTypeDef HAL_SPI_DeInit(SPI_HandleTypeDef *hspi)",
+      "cat": "初始化",
+      "desc": "反初始化 SPI：复位外设寄存器，并回调 HAL_SPI_MspDeInit 关闭时钟和 GPIO。重新配置参数或进入低功耗前使用。",
+      "params": [["hspi", "SPI 句柄"]],
+      "ret": "HAL_OK / HAL_ERROR",
+      "tip": "DeInit 后必须重新 HAL_SPI_Init 才能再用；传输进行中先 HAL_SPI_Abort 再 DeInit。",
+      "rel": ["HAL_SPI_Init", "HAL_SPI_Abort"]
+    },
+    {
+      "name": "HAL_SPI_MspInit",
+      "sig": "void HAL_SPI_MspInit(SPI_HandleTypeDef *hspi)",
+      "cat": "初始化",
+      "desc": "弱定义回调，由 HAL_SPI_Init 内部自动调用，负责开时钟、配 GPIO（SCK/MOSI 复用推挽、MISO 输入）、配 NVIC 和 DMA。用户在自己的代码里重写它。",
+      "params": [["hspi", "SPI 句柄，多个 SPI 时用 hspi->Instance 区分"]],
+      "ret": "无",
+      "ex": "void HAL_SPI_MspInit(SPI_HandleTypeDef *hspi)\n{\n  GPIO_InitTypeDef g = {0};\n  __HAL_RCC_GPIOA_CLK_ENABLE();  __HAL_RCC_SPI1_CLK_ENABLE();\n  g.Mode = GPIO_MODE_AF_PP; g.Speed = GPIO_SPEED_FREQ_HIGH;\n  g.Pin = GPIO_PIN_5 | GPIO_PIN_7; HAL_GPIO_Init(GPIOA, &g);  // SCK, MOSI\n  g.Mode = GPIO_MODE_INPUT; g.Pull = GPIO_PULLUP;\n  g.Pin = GPIO_PIN_6; HAL_GPIO_Init(GPIOA, &g);               // MISO\n}",
+      "tip": "软件 NSS（SPI_NSS_SOFT）时 PA4/CS 只是普通输出口，要自己配成推挽输出并默认拉高，SPI 外设不会替你管。MISO 建议带上拉，避免从机未响应时读到随机值。",
+      "rel": ["HAL_SPI_Init", "HAL_SPI_MspDeInit", "HAL_SPI_IRQHandler"]
+    },
+    {
+      "name": "HAL_SPI_Transmit",
+      "sig": "HAL_StatusTypeDef HAL_SPI_Transmit(SPI_HandleTypeDef *hspi, const uint8_t *pData, uint16_t Size, uint32_t Timeout)",
+      "cat": "阻塞式收发",
+      "desc": "阻塞式只发送：把数据写到 SPI 总线并等发完，期间从机送回的数据被丢弃。适合写 Flash 命令、写寄存器等只发不收的操作。",
+      "params": [["hspi", "SPI 句柄"], ["pData", "发送缓冲区"], ["Size", "发送字节数"], ["Timeout", "超时时间 ms，HAL_MAX_DELAY 死等"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY / HAL_TIMEOUT",
+      "ex": "uint8_t cmd = 0x06;             // W25Qxx 写使能指令\nW25_CS_LOW();                     // 选中 Flash\nHAL_SPI_Transmit(&hspi1, &cmd, 1, 100);\nW25_CS_HIGH();                    // 释放片选，指令生效",
+      "tip": "Timeout 单位是毫秒。W25_CS_LOW()/HIGH() 是自己封装的 HAL_GPIO_WritePin(GPIOA, GPIO_PIN_4, ...)——软件 NSS 下 CS 必须手动拉，且要等数据真正发完才能拉高。",
+      "rel": ["HAL_SPI_Receive", "HAL_SPI_TransmitReceive", "HAL_SPI_Transmit_IT"]
+    },
+    {
+      "name": "HAL_SPI_Receive",
+      "sig": "HAL_StatusTypeDef HAL_SPI_Receive(SPI_HandleTypeDef *hspi, uint8_t *pData, uint16_t Size, uint32_t Timeout)",
+      "cat": "阻塞式收发",
+      "desc": "阻塞式只接收：主机内部自动发送 dummy 字节产生时钟，把从机数据读进来。读 Flash 数据、读 ID 的后半段用它。",
+      "params": [["hspi", "SPI 句柄"], ["pData", "接收缓冲区"], ["Size", "接收字节数"], ["Timeout", "超时时间 ms"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY / HAL_TIMEOUT",
+      "ex": "uint8_t cmd = 0x9F, id[3];    // W25Qxx 读 JEDEC ID\nW25_CS_LOW();\nHAL_SPI_Transmit(&hspi1, &cmd, 1, 100);  // 先发命令\nHAL_SPI_Receive(&hspi1, id, 3, 100);     // 再读 3 字节 ID\nW25_CS_HIGH();",
+      "tip": "SPI 主机想收就必须发——Receive 内部靠发 dummy 字节产生时钟。整个『命令+读数据』期间 CS 要保持低，全部收完再拉高。",
+      "rel": ["HAL_SPI_Transmit", "HAL_SPI_TransmitReceive", "HAL_SPI_Receive_DMA"]
+    },
+    {
+      "name": "HAL_SPI_TransmitReceive",
+      "sig": "HAL_StatusTypeDef HAL_SPI_TransmitReceive(SPI_HandleTypeDef *hspi, const uint8_t *pTxData, uint8_t *pRxData, uint16_t Size, uint32_t Timeout)",
+      "cat": "阻塞式收发",
+      "desc": "阻塞式全双工收发：边发边收，发送和接收各走一个缓冲区。适合『发命令的同一帧里读回数据』，一次完成命令+读取。",
+      "params": [["hspi", "SPI 句柄"], ["pTxData", "发送缓冲区"], ["pRxData", "接收缓冲区"], ["Size", "字节数，收发同长"], ["Timeout", "超时时间 ms"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY / HAL_TIMEOUT",
+      "ex": "uint8_t tx[4] = {0x9F, 0xFF, 0xFF, 0xFF}, rx[4];\nW25_CS_LOW();\nHAL_SPI_TransmitReceive(&hspi1, tx, rx, 4, 100);\nW25_CS_HIGH();\n// rx[1]~rx[3] 即 JEDEC ID，rx[0] 是发命令时的无效字节",
+      "tip": "收发长度相同（都按 Size 计）。发命令阶段从机还没输出，rx 的前几个字节是无效的，有效数据从命令发完之后开始，这是 SPI 全双工的正常现象。",
+      "rel": ["HAL_SPI_Transmit", "HAL_SPI_Receive", "HAL_SPI_TransmitReceive_DMA"]
+    },
+    {
+      "name": "HAL_SPI_Transmit_IT",
+      "sig": "HAL_StatusTypeDef HAL_SPI_Transmit_IT(SPI_HandleTypeDef *hspi, const uint8_t *pData, uint16_t Size)",
+      "cat": "中断式收发",
+      "desc": "中断方式只发送：调用后立即返回，数据在后台发出，全部发完触发 HAL_SPI_TxCpltCallback。",
+      "params": [["hspi", "SPI 句柄"], ["pData", "发送缓冲区，完成回调前不得修改"], ["Size", "发送字节数"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY",
+      "ex": "HAL_SPI_Transmit_IT(&hspi1, tx_buf, 32);  // 后台发送\n// ... CPU 继续干别的，完成后进 HAL_SPI_TxCpltCallback",
+      "tip": "前提：MspInit 里使能 SPI1_IRQn，并在 SPI1_IRQHandler 里调 HAL_SPI_IRQHandler。CS 要在完成回调里拉高，提前拉会截断最后一个字节。",
+      "rel": ["HAL_SPI_TxCpltCallback", "HAL_SPI_IRQHandler", "HAL_SPI_Transmit"]
+    },
+    {
+      "name": "HAL_SPI_Receive_IT",
+      "sig": "HAL_StatusTypeDef HAL_SPI_Receive_IT(SPI_HandleTypeDef *hspi, uint8_t *pData, uint16_t Size)",
+      "cat": "中断式收发",
+      "desc": "中断方式只接收：收满 Size 个字节触发 HAL_SPI_RxCpltCallback。主机接收同样需要时钟，HAL 会自动管理 dummy 发送。",
+      "params": [["hspi", "SPI 句柄"], ["pData", "接收缓冲区，回调触发前必须保持有效"], ["Size", "接收字节数"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY",
+      "tip": "缓冲区必须是全局/静态变量，活到回调触发。非阻塞不代表不需要时钟——HAL 内部照样发出 dummy 字节。",
+      "rel": ["HAL_SPI_RxCpltCallback", "HAL_SPI_Receive"]
+    },
+    {
+      "name": "HAL_SPI_TransmitReceive_IT",
+      "sig": "HAL_StatusTypeDef HAL_SPI_TransmitReceive_IT(SPI_HandleTypeDef *hspi, const uint8_t *pTxData, uint8_t *pRxData, uint16_t Size)",
+      "cat": "中断式收发",
+      "desc": "中断方式全双工收发：立即返回，完成后触发 HAL_SPI_TxRxCpltCallback。不想阻塞又同时要回读的 Flash 读操作用它。",
+      "params": [["hspi", "SPI 句柄"], ["pTxData", "发送缓冲区"], ["pRxData", "接收缓冲区"], ["Size", "字节数，收发同长"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY",
+      "tip": "完成回调是 HAL_SPI_TxRxCpltCallback，不是 TxCplt/RxCplt，回调名写错会导致程序看似『没反应』。",
+      "rel": ["HAL_SPI_TxRxCpltCallback", "HAL_SPI_TransmitReceive", "HAL_SPI_IRQHandler"]
+    },
+    {
+      "name": "HAL_SPI_Transmit_DMA",
+      "sig": "HAL_StatusTypeDef HAL_SPI_Transmit_DMA(SPI_HandleTypeDef *hspi, const uint8_t *pData, uint16_t Size)",
+      "cat": "DMA 收发",
+      "desc": "DMA 方式只发送：数据由 DMA 直接搬进 SPI 数据寄存器，CPU 零负担，发完触发 HAL_SPI_TxCpltCallback。刷屏、批量写 Flash 时用它。",
+      "params": [["hspi", "SPI 句柄"], ["pData", "发送缓冲区，DMA 完成前不得修改"], ["Size", "发送字节数"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY",
+      "ex": "HAL_SPI_Transmit_DMA(&hspi1, frame_buf, 256);\n// 完成后在 HAL_SPI_TxCpltCallback 里拉高 CS",
+      "tip": "SPI1_TX 固定是 DMA1 通道 3，需先开 DMA1 时钟、配好通道并 __HAL_LINKDMA(&hspi1, hdmatx, ...) 关联。务必在 TxCplt 回调里再拉高 CS——函数返回时数据可能还在移位寄存器里。",
+      "rel": ["HAL_SPI_TxCpltCallback", "HAL_SPI_Receive_DMA", "HAL_SPI_DMAStop"]
+    },
+    {
+      "name": "HAL_SPI_Receive_DMA",
+      "sig": "HAL_StatusTypeDef HAL_SPI_Receive_DMA(SPI_HandleTypeDef *hspi, uint8_t *pData, uint16_t Size)",
+      "cat": "DMA 收发",
+      "desc": "DMA 方式只接收：收到的字节由 DMA 自动存入缓冲区，收满触发 HAL_SPI_RxCpltCallback。批量读 Flash 数据的高效方式。",
+      "params": [["hspi", "SPI 句柄"], ["pData", "接收缓冲区"], ["Size", "接收字节数"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY",
+      "tip": "SPI1_RX 固定是 DMA1 通道 2。主机接收仍需要 TX 侧发 dummy 字节产生时钟，HAL 内部已处理。读完记得在回调里拉高 CS。",
+      "rel": ["HAL_SPI_RxCpltCallback", "HAL_SPI_Transmit_DMA", "HAL_SPI_Receive"]
+    },
+    {
+      "name": "HAL_SPI_TransmitReceive_DMA",
+      "sig": "HAL_StatusTypeDef HAL_SPI_TransmitReceive_DMA(SPI_HandleTypeDef *hspi, const uint8_t *pTxData, uint8_t *pRxData, uint16_t Size)",
+      "cat": "DMA 收发",
+      "desc": "DMA 方式全双工收发：同时占用 TX/RX 两个 DMA 通道，完成触发 HAL_SPI_TxRxCpltCallback。大数据量读 Flash 的最快方式。",
+      "params": [["hspi", "SPI 句柄"], ["pTxData", "发送缓冲区"], ["pRxData", "接收缓冲区"], ["Size", "字节数，收发同长"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY",
+      "tip": "TX（DMA1 通道 3）和 RX（DMA1 通道 2）两个通道都要配置使能，缺一个就会卡死或数据错位。回调里处理数据并拉高 CS。",
+      "rel": ["HAL_SPI_TxRxCpltCallback", "HAL_SPI_TransmitReceive", "HAL_SPI_DMAStop"]
+    },
+    {
+      "name": "HAL_SPI_DMAPause",
+      "sig": "HAL_StatusTypeDef HAL_SPI_DMAPause(SPI_HandleTypeDef *hspi)",
+      "cat": "DMA 收发",
+      "desc": "暂停正在进行的 DMA 传输（挂起 SPI 的 DMA 请求），之后可用 HAL_SPI_DMAResume 续传。",
+      "params": [["hspi", "SPI 句柄"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY",
+      "tip": "仅对 DMA 方式有效；暂停期间不要再发起新传输。",
+      "rel": ["HAL_SPI_DMAResume", "HAL_SPI_DMAStop"]
+    },
+    {
+      "name": "HAL_SPI_DMAResume",
+      "sig": "HAL_StatusTypeDef HAL_SPI_DMAResume(SPI_HandleTypeDef *hspi)",
+      "cat": "DMA 收发",
+      "desc": "恢复被 HAL_SPI_DMAPause 暂停的 DMA 传输，从中断点继续。",
+      "params": [["hspi", "SPI 句柄"]],
+      "ret": "HAL_OK / HAL_ERROR",
+      "tip": "只能在 DMAPause 之后调用；已经 DMAStop 的传输要重新启动，Resume 无效。",
+      "rel": ["HAL_SPI_DMAPause", "HAL_SPI_Transmit_DMA"]
+    },
+    {
+      "name": "HAL_SPI_DMAStop",
+      "sig": "HAL_StatusTypeDef HAL_SPI_DMAStop(SPI_HandleTypeDef *hspi)",
+      "cat": "DMA 收发",
+      "desc": "停止 DMA 传输并关闭相关 DMA 通道，句柄状态回到 READY。主动结束 DMA 传输时使用。",
+      "params": [["hspi", "SPI 句柄"]],
+      "ret": "HAL_OK / HAL_ERROR",
+      "tip": "停止后需重新调用 _DMA 函数才能再传。CS 状态由你自己善后（一般拉高），Flash 不会知道传输被取消了。",
+      "rel": ["HAL_SPI_DMAPause", "HAL_SPI_Abort"]
+    },
+    {
+      "name": "HAL_SPI_Abort",
+      "sig": "HAL_StatusTypeDef HAL_SPI_Abort(SPI_HandleTypeDef *hspi)",
+      "cat": "中止与状态",
+      "desc": "阻塞式中止：取消正在进行的 IT/DMA 传输，等总线空闲后返回，句柄回到 READY。错误恢复或需要立即停传输时使用。",
+      "params": [["hspi", "SPI 句柄"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_TIMEOUT",
+      "ex": "HAL_SPI_Abort(&hspi1);\nW25_CS_HIGH();   // 中止后自己拉高 CS 收尾",
+      "tip": "中止后别忘了把 CS 拉高——HAL 只管 SPI 外设，不管你的片选脚，不拉高 Flash 会认为操作还没结束。",
+      "rel": ["HAL_SPI_Abort_IT", "HAL_SPI_DMAStop"]
+    },
+    {
+      "name": "HAL_SPI_Abort_IT",
+      "sig": "HAL_StatusTypeDef HAL_SPI_Abort_IT(SPI_HandleTypeDef *hspi)",
+      "cat": "中止与状态",
+      "desc": "非阻塞式中止：立即返回，中止完成后触发 HAL_SPI_AbortCpltCallback。适合在中断上下文取消传输。",
+      "params": [["hspi", "SPI 句柄"]],
+      "ret": "HAL_OK / HAL_ERROR",
+      "tip": "回调触发前不要再启动新传输；在 AbortCplt 回调里做 CS 收尾和重启最安全。",
+      "rel": ["HAL_SPI_AbortCpltCallback", "HAL_SPI_Abort"]
+    },
+    {
+      "name": "HAL_SPI_GetState",
+      "sig": "HAL_SPI_StateTypeDef HAL_SPI_GetState(const SPI_HandleTypeDef *hspi)",
+      "cat": "中止与状态",
+      "desc": "查询 SPI 当前状态（就绪、发送忙、接收忙、错误、中止中等）。发起新传输前判断忙闲，避免 HAL_BUSY。",
+      "params": [["hspi", "SPI 句柄"]],
+      "ret": "HAL_SPI_STATE_READY / BUSY_TX / BUSY_RX / BUSY_TX_RX / ERROR / ABORT 等",
+      "ex": "if (HAL_SPI_GetState(&hspi1) == HAL_SPI_STATE_READY) {\n  HAL_SPI_Transmit_IT(&hspi1, buf, len);   // 空闲才发\n}",
+      "tip": "轮询 W25Qxx 忙位（WIP）时也别忘了句柄状态：BUSY 时再发起传输会直接返回 HAL_BUSY。",
+      "rel": ["HAL_SPI_GetError", "HAL_SPI_Abort"]
+    },
+    {
+      "name": "HAL_SPI_GetError",
+      "sig": "uint32_t HAL_SPI_GetError(const SPI_HandleTypeDef *hspi)",
+      "cat": "中止与状态",
+      "desc": "读取错误码位掩码，指示最近一次传输出了什么错。通常在 HAL_SPI_ErrorCallback 里调用。",
+      "params": [["hspi", "SPI 句柄"]],
+      "ret": "位掩码：HAL_SPI_ERROR_NONE / MODF 模式错误 / CRC / OVR 溢出 / DMA / FLAG / ABORT，可组合",
+      "ex": "uint32_t err = HAL_SPI_GetError(&hspi1);\nif (err & HAL_SPI_ERROR_OVR)  { /* 接收溢出 */ }\nif (err & HAL_SPI_ERROR_MODF) { /* 模式冲突，查 NSS 配置 */ }",
+      "tip": "多个错误位可同时置位，用按位与（&）判断而不是 ==。错误码在下次传输开始时清零。",
+      "rel": ["HAL_SPI_ErrorCallback", "HAL_SPI_GetState"]
+    },
+    {
+      "name": "HAL_SPI_IRQHandler",
+      "sig": "void HAL_SPI_IRQHandler(SPI_HandleTypeDef *hspi)",
+      "cat": "中断与回调",
+      "desc": "SPI 中断总入口：判断中断来源（发送空、接收非空、错误）并分发到对应回调。必须在中断服务函数里调用它，_IT 系列才能工作。",
+      "params": [["hspi", "SPI 句柄"]],
+      "ret": "无",
+      "ex": "void SPI1_IRQHandler(void)        // 名字必须和启动文件向量表一致\n{\n  HAL_SPI_IRQHandler(&hspi1);\n}",
+      "tip": "忘记在中断函数里调用它，所有 _IT 回调都不会触发。F103 的向量名是 SPI1_IRQHandler / SPI2_IRQHandler。",
+      "rel": ["HAL_SPI_TxCpltCallback", "HAL_SPI_TxRxCpltCallback", "HAL_SPI_ErrorCallback"]
+    },
+    {
+      "name": "HAL_SPI_TxCpltCallback",
+      "sig": "void HAL_SPI_TxCpltCallback(SPI_HandleTypeDef *hspi)",
+      "cat": "中断与回调",
+      "desc": "弱定义回调：IT 或 DMA 只发完成时触发，表示最后一位已真正移出总线。DMA 发送时在这里拉高 CS 最安全。",
+      "params": [["hspi", "触发回调的 SPI 句柄"]],
+      "ret": "无",
+      "ex": "void HAL_SPI_TxCpltCallback(SPI_HandleTypeDef *hspi)\n{\n  if (hspi == &hspi1) W25_CS_HIGH();  // 数据发完，释放片选\n}",
+      "tip": "回调触发才代表数据真正离开移位寄存器，在此之前拉高 CS 会截断最后一个字节。中断上下文里别做耗时操作。",
+      "rel": ["HAL_SPI_Transmit_IT", "HAL_SPI_Transmit_DMA", "HAL_SPI_TxHalfCpltCallback"]
+    },
+    {
+      "name": "HAL_SPI_RxCpltCallback",
+      "sig": "void HAL_SPI_RxCpltCallback(SPI_HandleTypeDef *hspi)",
+      "cat": "中断与回调",
+      "desc": "弱定义回调：IT 或 DMA 只收完成时触发，此时数据已全部进入接收缓冲区。在这里处理数据并拉高 CS。",
+      "params": [["hspi", "SPI 句柄"]],
+      "ret": "无",
+      "tip": "处理完及时释放 CS；多片 SPI 设备共用时先判断 hspi 和当前操作上下文。",
+      "rel": ["HAL_SPI_Receive_IT", "HAL_SPI_Receive_DMA", "HAL_SPI_RxHalfCpltCallback"]
+    },
+    {
+      "name": "HAL_SPI_TxRxCpltCallback",
+      "sig": "void HAL_SPI_TxRxCpltCallback(SPI_HandleTypeDef *hspi)",
+      "cat": "中断与回调",
+      "desc": "弱定义回调：全双工 IT/DMA 收发完成时触发，对应 HAL_SPI_TransmitReceive_IT / _DMA。",
+      "params": [["hspi", "SPI 句柄"]],
+      "ret": "无",
+      "tip": "只发/只收触发的是 TxCplt/RxCplt，全双工触发的是它——回调名写错，程序就像『没反应』一样。",
+      "rel": ["HAL_SPI_TransmitReceive_IT", "HAL_SPI_TransmitReceive_DMA", "HAL_SPI_TxRxHalfCpltCallback"]
+    },
+    {
+      "name": "HAL_SPI_TxHalfCpltCallback",
+      "sig": "void HAL_SPI_TxHalfCpltCallback(SPI_HandleTypeDef *hspi)",
+      "cat": "中断与回调",
+      "desc": "弱定义回调：DMA 发送过半时触发，可用于流式发送的双段缓冲处理（前半区发出时填后半区）。",
+      "params": [["hspi", "SPI 句柄"]],
+      "ret": "无",
+      "tip": "仅 DMA 方式有半传输中断，IT 方式不会触发。",
+      "rel": ["HAL_SPI_Transmit_DMA", "HAL_SPI_TxCpltCallback"]
+    },
+    {
+      "name": "HAL_SPI_RxHalfCpltCallback",
+      "sig": "void HAL_SPI_RxHalfCpltCallback(SPI_HandleTypeDef *hspi)",
+      "cat": "中断与回调",
+      "desc": "弱定义回调：DMA 接收过半时触发，循环模式下可先做前半区数据处理。",
+      "params": [["hspi", "SPI 句柄"]],
+      "ret": "无",
+      "tip": "仅 DMA 方式触发；处理速度要赶上接收速度，避免数据被覆盖。",
+      "rel": ["HAL_SPI_Receive_DMA", "HAL_SPI_RxCpltCallback"]
+    },
+    {
+      "name": "HAL_SPI_TxRxHalfCpltCallback",
+      "sig": "void HAL_SPI_TxRxHalfCpltCallback(SPI_HandleTypeDef *hspi)",
+      "cat": "中断与回调",
+      "desc": "弱定义回调：全双工 DMA 收发过半时触发。",
+      "params": [["hspi", "SPI 句柄"]],
+      "ret": "无",
+      "tip": "仅 DMA 全双工传输触发，日常阻塞式小数据量通信用不到。",
+      "rel": ["HAL_SPI_TransmitReceive_DMA", "HAL_SPI_TxRxCpltCallback"]
+    },
+    {
+      "name": "HAL_SPI_ErrorCallback",
+      "sig": "void HAL_SPI_ErrorCallback(SPI_HandleTypeDef *hspi)",
+      "cat": "中断与回调",
+      "desc": "弱定义回调：发生模式错误（MODF）、溢出（OVR）、CRC 或 DMA 错误时触发，用 HAL_SPI_GetError 查具体原因。",
+      "params": [["hspi", "SPI 句柄"]],
+      "ret": "无",
+      "ex": "void HAL_SPI_ErrorCallback(SPI_HandleTypeDef *hspi)\n{\n  // 出错后一般中止并重新初始化，再恢复通信\n  HAL_SPI_Abort(&hspi1);\n  W25_CS_HIGH();\n}",
+      "tip": "主机接收不及时容易 OVR 溢出；软件 NSS 下一般不会出现 MODF，若出现多是 NSS 被配成硬件输入又被外部拉低。",
+      "rel": ["HAL_SPI_GetError", "HAL_SPI_Abort"]
+    },
+    {
+      "name": "HAL_SPI_AbortCpltCallback",
+      "sig": "void HAL_SPI_AbortCpltCallback(SPI_HandleTypeDef *hspi)",
+      "cat": "中断与回调",
+      "desc": "弱定义回调：HAL_SPI_Abort_IT 的中止流程完成时触发，表示总线已安全停下。在这里做 CS 收尾、错误善后或重启传输。",
+      "params": [["hspi", "SPI 句柄"]],
+      "ret": "无",
+      "tip": "只有 Abort_IT 会触发它，阻塞版 HAL_SPI_Abort 没有回调。",
+      "rel": ["HAL_SPI_Abort_IT", "HAL_SPI_ErrorCallback"]
+    }
+  ]
+}

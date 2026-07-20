@@ -1,0 +1,323 @@
+{
+  "module": "UART",
+  "title": "UART 串口通信",
+  "intro": "UART（串口）是最常用的调试与通信外设，打印日志、接模块（蓝牙/GPS/ESP8266）都靠它。以下词条以 USART1（PA9=TX、PA10=RX，115200-8-N-1）为例。",
+  "entries": [
+    {
+      "name": "HAL_UART_Init",
+      "sig": "HAL_StatusTypeDef HAL_UART_Init(UART_HandleTypeDef *huart)",
+      "cat": "初始化",
+      "desc": "按句柄 Init 字段（波特率、字长、停止位、校验、收发模式、硬件流控）配置 USART 外设，是使用串口的第一步。它内部会回调 HAL_UART_MspInit 完成时钟、GPIO、NVIC 等底层配置。",
+      "params": [["huart", "串口句柄，如 &huart1，Instance 设为 USART1"]],
+      "ret": "HAL_OK 成功 / HAL_ERROR 参数非法",
+      "ex": "huart1.Instance = USART1;\nhuart1.Init.BaudRate = 115200;\nhuart1.Init.WordLength = UART_WORDLENGTH_8B;\nhuart1.Init.StopBits = UART_STOPBITS_1;\nhuart1.Init.Parity = UART_PARITY_NONE;\nhuart1.Init.Mode = UART_MODE_TX_RX;\nhuart1.Init.HwFlowCtl = UART_HWCONTROL_NONE;\nif (HAL_UART_Init(&huart1) != HAL_OK) Error_Handler();",
+      "tip": "USART1 挂在 APB2（72MHz），USART2/3 挂在 APB1（36MHz），波特率按各自总线时钟计算。最常见的『串口无输出』原因是 MspInit 里没把 PA9 配成复用推挽（GPIO_MODE_AF_PP）或没开外设时钟。",
+      "rel": ["HAL_UART_MspInit", "HAL_UART_DeInit", "HAL_UART_Transmit"]
+    },
+    {
+      "name": "HAL_HalfDuplex_Init",
+      "sig": "HAL_StatusTypeDef HAL_HalfDuplex_Init(UART_HandleTypeDef *huart)",
+      "cat": "初始化",
+      "desc": "把串口初始化为单线半双工模式：只用 TX 一根线收发数据。用于特殊的单总线场景，普通全双工通信请用 HAL_UART_Init。",
+      "params": [["huart", "串口句柄，Init 字段填法同 HAL_UART_Init"]],
+      "ret": "HAL_OK / HAL_ERROR",
+      "tip": "半双工任一时刻只能收或发，切换方向要调 HAL_HalfDuplex_EnableTransmitter / HAL_HalfDuplex_EnableReceiver。初学阶段一般用不到。",
+      "rel": ["HAL_UART_Init", "HAL_HalfDuplex_EnableTransmitter", "HAL_HalfDuplex_EnableReceiver"]
+    },
+    {
+      "name": "HAL_LIN_Init",
+      "sig": "HAL_StatusTypeDef HAL_LIN_Init(UART_HandleTypeDef *huart, uint32_t BreakDetectLength)",
+      "cat": "初始化",
+      "desc": "把串口初始化为 LIN 总线模式，用于汽车电子等 LIN 网络通信。需指定间隔场（Break）的检测长度。",
+      "params": [["huart", "串口句柄"], ["BreakDetectLength", "间隔场检测长度：UART_LINBREAKDETECTLENGTH_10B 或 UART_LINBREAKDETECTLENGTH_11B"]],
+      "ret": "HAL_OK / HAL_ERROR",
+      "tip": "LIN 模式下字长只能是 8 位；发送间隔场用 HAL_LIN_SendBreak。只做普通串口通信可跳过此函数。",
+      "rel": ["HAL_LIN_SendBreak", "HAL_UART_Init"]
+    },
+    {
+      "name": "HAL_MultiProcessor_Init",
+      "sig": "HAL_StatusTypeDef HAL_MultiProcessor_Init(UART_HandleTypeDef *huart, uint8_t Address, uint32_t WakeUpMethod)",
+      "cat": "初始化",
+      "desc": "把串口初始化为多机通信模式：总线上的从机平时静默，只有收到自己地址才被唤醒接收。用于一条串口总线挂多个 MCU 的场合。",
+      "params": [["huart", "串口句柄"], ["Address", "本机地址，0~15"], ["WakeUpMethod", "唤醒方式：UART_WAKEUPMETHOD_IDLELINE 空闲线唤醒 / UART_WAKEUPMETHOD_ADDRESSMARK 地址标记唤醒"]],
+      "ret": "HAL_OK / HAL_ERROR",
+      "tip": "配合 HAL_MultiProcessor_EnterMuteMode / HAL_MultiProcessor_ExitMuteMode 控制静默与退出。日常调试用不到。",
+      "rel": ["HAL_MultiProcessor_EnterMuteMode", "HAL_MultiProcessor_ExitMuteMode", "HAL_UART_Init"]
+    },
+    {
+      "name": "HAL_UART_DeInit",
+      "sig": "HAL_StatusTypeDef HAL_UART_DeInit(UART_HandleTypeDef *huart)",
+      "cat": "初始化",
+      "desc": "反初始化串口：复位外设寄存器，并回调 HAL_UART_MspDeInit 关闭时钟和 GPIO。需要重新修改波特率等参数、或进入低功耗前使用。",
+      "params": [["huart", "串口句柄"]],
+      "ret": "HAL_OK",
+      "ex": "HAL_UART_DeInit(&huart1);\nhuart1.Init.BaudRate = 9600;  // 修改波特率\nHAL_UART_Init(&huart1);        // 重新初始化才生效",
+      "tip": "DeInit 后句柄回到 RESET 状态，必须重新 HAL_UART_Init 才能再收发。不要在中断/DMA 传输进行中直接 DeInit，先 HAL_UART_Abort。",
+      "rel": ["HAL_UART_Init", "HAL_UART_Abort"]
+    },
+    {
+      "name": "HAL_UART_MspInit",
+      "sig": "void HAL_UART_MspInit(UART_HandleTypeDef *huart)",
+      "cat": "初始化",
+      "desc": "弱定义（weak）回调，由 HAL_UART_Init 内部自动调用，专门放与芯片引脚相关的初始化：开时钟、配 GPIO、配 NVIC 和 DMA。用户在自己的代码里重写它。",
+      "params": [["huart", "串口句柄，多个串口时用 huart->Instance 区分"]],
+      "ret": "无",
+      "ex": "void HAL_UART_MspInit(UART_HandleTypeDef *huart)\n{\n  GPIO_InitTypeDef g = {0};\n  __HAL_RCC_GPIOA_CLK_ENABLE();  __HAL_RCC_USART1_CLK_ENABLE();\n  g.Pin = GPIO_PIN_9;  g.Mode = GPIO_MODE_AF_PP; g.Speed = GPIO_SPEED_FREQ_HIGH; // PA9=TX\n  HAL_GPIO_Init(GPIOA, &g);\n  g.Pin = GPIO_PIN_10; g.Mode = GPIO_MODE_INPUT; g.Pull = GPIO_PULLUP;           // PA10=RX\n  HAL_GPIO_Init(GPIOA, &g);\n}",
+      "tip": "CubeMX 会自动生成它；手写工程若没重写（链接到库里的空 weak 版本），串口会完全没反应。用中断收发时还要在这里 HAL_NVIC_EnableIRQ(USART1_IRQn)。",
+      "rel": ["HAL_UART_Init", "HAL_UART_MspDeInit", "HAL_UART_IRQHandler"]
+    },
+    {
+      "name": "HAL_UART_Transmit",
+      "sig": "HAL_StatusTypeDef HAL_UART_Transmit(UART_HandleTypeDef *huart, const uint8_t *pData, uint16_t Size, uint32_t Timeout)",
+      "cat": "阻塞式收发",
+      "desc": "阻塞式发送：把缓冲区数据逐字节写入发送寄存器，全部发完或超时后才返回。代码最简单，适合调试打印、发送量小的场合。",
+      "params": [["huart", "串口句柄，如 &huart1"], ["pData", "发送缓冲区"], ["Size", "发送字节数"], ["Timeout", "超时时间 ms，HAL_MAX_DELAY 表示一直等"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY / HAL_TIMEOUT",
+      "ex": "const char msg[] = \"hello\\r\\n\";\nHAL_UART_Transmit(&huart1, (uint8_t *)msg, sizeof(msg) - 1, 100);  // sizeof 含 '\\0'，要减 1",
+      "tip": "Timeout 单位是毫秒不是秒。用 printf 打印时，GCC 下实现 int _write(int fd, char *ptr, int len) 并在里面调用本函数即可重定向到串口。发送期间 CPU 被占住，大量数据建议改用 IT 或 DMA。",
+      "rel": ["HAL_UART_Receive", "HAL_UART_Transmit_IT", "HAL_UART_Transmit_DMA"]
+    },
+    {
+      "name": "HAL_UART_Receive",
+      "sig": "HAL_StatusTypeDef HAL_UART_Receive(UART_HandleTypeDef *huart, uint8_t *pData, uint16_t Size, uint32_t Timeout)",
+      "cat": "阻塞式收发",
+      "desc": "阻塞式接收：等待收满 Size 个字节或超时后返回。适合已知固定长度的应答，例如 AT 指令收『OK』、读固定长度传感器帧。",
+      "params": [["huart", "串口句柄"], ["pData", "接收缓冲区"], ["Size", "要接收的字节数"], ["Timeout", "超时时间 ms，HAL_MAX_DELAY 死等"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY / HAL_TIMEOUT",
+      "ex": "uint8_t ch;\nif (HAL_UART_Receive(&huart1, &ch, 1, 100) == HAL_OK) {\n  // 100ms 内收到 1 个字节，存在 ch 里\n}",
+      "tip": "对方发不够 Size 个字节就会一直等到超时返回 HAL_TIMEOUT。接收不定长数据请改用中断（每次收 1 字节）或 DMA+空闲中断方案。",
+      "rel": ["HAL_UART_Transmit", "HAL_UART_Receive_IT", "HAL_UART_Receive_DMA"]
+    },
+    {
+      "name": "HAL_UART_Transmit_IT",
+      "sig": "HAL_StatusTypeDef HAL_UART_Transmit_IT(UART_HandleTypeDef *huart, const uint8_t *pData, uint16_t Size)",
+      "cat": "中断式收发",
+      "desc": "中断方式发送：调用后立即返回，数据由中断在后台逐字节发出，全部发完触发 HAL_UART_TxCpltCallback。不阻塞主程序，适合发较长日志。",
+      "params": [["huart", "串口句柄"], ["pData", "发送缓冲区，完成回调前不得修改"], ["Size", "发送字节数"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY（上次传输未结束）",
+      "ex": "char buf[32];\nint n = snprintf(buf, sizeof(buf), \"tick=%lu\\r\\n\", HAL_GetTick());\nHAL_UART_Transmit_IT(&huart1, (uint8_t *)buf, n);",
+      "tip": "前提：MspInit 里使能 USART1_IRQn，并在 USART1_IRQHandler 里调 HAL_UART_IRQHandler。完成回调前缓冲区不能被修改或释放，局部变量要当心。",
+      "rel": ["HAL_UART_TxCpltCallback", "HAL_UART_IRQHandler", "HAL_UART_Transmit"]
+    },
+    {
+      "name": "HAL_UART_Receive_IT",
+      "sig": "HAL_StatusTypeDef HAL_UART_Receive_IT(UART_HandleTypeDef *huart, uint8_t *pData, uint16_t Size)",
+      "cat": "中断式收发",
+      "desc": "中断方式接收：每收到字节进中断，收满 Size 个字节后触发 HAL_UART_RxCpltCallback。接收不定长数据常用『每次收 1 字节』的写法。",
+      "params": [["huart", "串口句柄"], ["pData", "接收缓冲区，必须是全局/静态变量"], ["Size", "接收字节数"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY",
+      "ex": "uint8_t rx_ch;\nHAL_UART_Receive_IT(&huart1, &rx_ch, 1);  // 启动接收，注意：只生效一次",
+      "tip": "它是『一次性』的：进回调后必须再次调用 HAL_UART_Receive_IT 重新武装，否则只收一次就停了——这是初学者第一大坑。缓冲区用局部变量会导致数据被覆盖。",
+      "rel": ["HAL_UART_RxCpltCallback", "HAL_UART_Receive", "HAL_UART_Receive_DMA"]
+    },
+    {
+      "name": "HAL_UART_Transmit_DMA",
+      "sig": "HAL_StatusTypeDef HAL_UART_Transmit_DMA(UART_HandleTypeDef *huart, const uint8_t *pData, uint16_t Size)",
+      "cat": "DMA 收发",
+      "desc": "DMA 方式发送：数据由 DMA 直接从内存搬进发送寄存器，CPU 完全不参与，发完触发 HAL_UART_TxCpltCallback。适合大量、高速的数据发送。",
+      "params": [["huart", "串口句柄"], ["pData", "发送缓冲区，DMA 完成前不得修改"], ["Size", "发送字节数"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY",
+      "ex": "uint8_t tx_buf[128];\n// ...填充 tx_buf...\nHAL_UART_Transmit_DMA(&huart1, tx_buf, 128);  // 后台发送，CPU 去干别的",
+      "tip": "USART1_TX 固定是 DMA1 通道 4，需先开 DMA1 时钟、配好通道并用 __HAL_LINKDMA(&huart1, hdmatx, ...) 关联，否则调用直接失败。完成回调前别动缓冲区。",
+      "rel": ["HAL_UART_Receive_DMA", "HAL_UART_TxCpltCallback", "HAL_UART_DMAStop"]
+    },
+    {
+      "name": "HAL_UART_Receive_DMA",
+      "sig": "HAL_StatusTypeDef HAL_UART_Receive_DMA(UART_HandleTypeDef *huart, uint8_t *pData, uint16_t Size)",
+      "cat": "DMA 收发",
+      "desc": "DMA 方式接收：收到的字节由 DMA 自动存入缓冲区，收满 Size 触发回调。配合 Circular 循环模式可实现永不停顿的后台接收。",
+      "params": [["huart", "串口句柄"], ["pData", "接收缓冲区"], ["Size", "接收字节数"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY",
+      "ex": "uint8_t rx_buf[64];\nHAL_UART_Receive_DMA(&huart1, rx_buf, 64);  // 收满 64 字节进回调",
+      "tip": "USART1_RX 固定是 DMA1 通道 5。普通（Normal）模式收满即停，需重新调用；循环模式下半满/全满分别触发 HAL_UART_RxHalfCpltCallback 和 HAL_UART_RxCpltCallback，可做双段处理。",
+      "rel": ["HAL_UART_Transmit_DMA", "HAL_UART_RxHalfCpltCallback", "HAL_UART_RxCpltCallback"]
+    },
+    {
+      "name": "HAL_UART_DMAPause",
+      "sig": "HAL_StatusTypeDef HAL_UART_DMAPause(UART_HandleTypeDef *huart)",
+      "cat": "DMA 收发",
+      "desc": "暂停正在进行的 DMA 收发（关闭 UART 的 DMA 请求），之后可用 HAL_UART_DMAResume 从断点续传。需要临时挂起批量传输时使用。",
+      "params": [["huart", "串口句柄"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY",
+      "tip": "只对 DMA 方式有效；暂停期间不要再启动新传输。TX 和 RX 会同时被暂停。",
+      "rel": ["HAL_UART_DMAResume", "HAL_UART_DMAStop"]
+    },
+    {
+      "name": "HAL_UART_DMAResume",
+      "sig": "HAL_StatusTypeDef HAL_UART_DMAResume(UART_HandleTypeDef *huart)",
+      "cat": "DMA 收发",
+      "desc": "恢复被 HAL_UART_DMAPause 暂停的 DMA 传输，从中断的位置继续收发。",
+      "params": [["huart", "串口句柄"]],
+      "ret": "HAL_OK / HAL_ERROR",
+      "tip": "只能在 DMAPause 之后调用；如果已经 DMAStop，必须重新调用 _DMA 函数启动传输，Resume 是无效的。",
+      "rel": ["HAL_UART_DMAPause", "HAL_UART_Transmit_DMA"]
+    },
+    {
+      "name": "HAL_UART_DMAStop",
+      "sig": "HAL_StatusTypeDef HAL_UART_DMAStop(UART_HandleTypeDef *huart)",
+      "cat": "DMA 收发",
+      "desc": "停止 DMA 收发并关闭对应 DMA 通道，句柄状态回到 READY。主动结束 DMA 传输时使用。",
+      "params": [["huart", "串口句柄"]],
+      "ret": "HAL_OK / HAL_ERROR",
+      "tip": "停止后想继续接收必须重新调用 HAL_UART_Receive_DMA。与 Abort 不同，它不走完整的中止流程，也不清理错误码。",
+      "rel": ["HAL_UART_DMAPause", "HAL_UART_Abort", "HAL_UART_Receive_DMA"]
+    },
+    {
+      "name": "HAL_UART_Abort",
+      "sig": "HAL_StatusTypeDef HAL_UART_Abort(UART_HandleTypeDef *huart)",
+      "cat": "中止与状态",
+      "desc": "阻塞式中止：取消正在进行的 IT/DMA 收发，等发送移位寄存器清空后返回，句柄回到 READY。错误处理或需要立即停传输时使用。",
+      "params": [["huart", "串口句柄"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_TIMEOUT",
+      "ex": "HAL_UART_Abort(&huart1);                      // 停掉卡住的传输\nHAL_UART_Receive_IT(&huart1, &rx_ch, 1);      // 重新武装接收",
+      "tip": "它会等当前字符发完（等待清 TC 标志），不会发出半个字节。想在中断里异步中止请用 HAL_UART_Abort_IT。",
+      "rel": ["HAL_UART_Abort_IT", "HAL_UART_AbortTransmit", "HAL_UART_AbortReceive"]
+    },
+    {
+      "name": "HAL_UART_AbortTransmit",
+      "sig": "HAL_StatusTypeDef HAL_UART_AbortTransmit(UART_HandleTypeDef *huart)",
+      "cat": "中止与状态",
+      "desc": "阻塞式中止，只取消发送方向，接收方向不受影响。只需要停发送、保留接收时使用。",
+      "params": [["huart", "串口句柄"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_TIMEOUT",
+      "tip": "多数场合直接 HAL_UART_Abort 更省事；方向性中止适合收发独立管理的程序。",
+      "rel": ["HAL_UART_Abort", "HAL_UART_AbortTransmit_IT"]
+    },
+    {
+      "name": "HAL_UART_AbortReceive",
+      "sig": "HAL_StatusTypeDef HAL_UART_AbortReceive(UART_HandleTypeDef *huart)",
+      "cat": "中止与状态",
+      "desc": "阻塞式中止，只取消接收方向。出现 ORE 溢出等接收错误后，常先中止接收再重新启动接收来恢复。",
+      "params": [["huart", "串口句柄"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_TIMEOUT",
+      "tip": "中止后记得重新调用 HAL_UART_Receive_IT / HAL_UART_Receive_DMA，否则串口再也收不到数据。",
+      "rel": ["HAL_UART_Abort", "HAL_UART_AbortReceive_IT", "HAL_UART_Receive_IT"]
+    },
+    {
+      "name": "HAL_UART_Abort_IT",
+      "sig": "HAL_StatusTypeDef HAL_UART_Abort_IT(UART_HandleTypeDef *huart)",
+      "cat": "中止与状态",
+      "desc": "非阻塞式中止：调用后立即返回，中止流程在后台完成，结束时触发 HAL_UART_AbortCpltCallback。适合在中断上下文或不能等待的场合取消传输。",
+      "params": [["huart", "串口句柄"]],
+      "ret": "HAL_OK / HAL_ERROR",
+      "tip": "回调触发前句柄还在中止流程中，别急着启动新传输——在 AbortCplt 回调里重启最安全。",
+      "rel": ["HAL_UART_AbortCpltCallback", "HAL_UART_Abort"]
+    },
+    {
+      "name": "HAL_UART_AbortTransmit_IT",
+      "sig": "HAL_StatusTypeDef HAL_UART_AbortTransmit_IT(UART_HandleTypeDef *huart)",
+      "cat": "中止与状态",
+      "desc": "非阻塞中止，只取消发送方向，完成后触发 HAL_UART_AbortTransmitCpltCallback。",
+      "params": [["huart", "串口句柄"]],
+      "ret": "HAL_OK / HAL_ERROR",
+      "tip": "完成回调名是 HAL_UART_AbortTransmitCpltCallback，别和 HAL_UART_AbortCpltCallback 搞混。",
+      "rel": ["HAL_UART_AbortTransmit", "HAL_UART_Abort_IT"]
+    },
+    {
+      "name": "HAL_UART_AbortReceive_IT",
+      "sig": "HAL_StatusTypeDef HAL_UART_AbortReceive_IT(UART_HandleTypeDef *huart)",
+      "cat": "中止与状态",
+      "desc": "非阻塞中止，只取消接收方向，完成后触发 HAL_UART_AbortReceiveCpltCallback。错误回调里异步恢复接收时常用。",
+      "params": [["huart", "串口句柄"]],
+      "ret": "HAL_OK / HAL_ERROR",
+      "tip": "典型用法：ErrorCallback 里调用它，在 AbortReceiveCplt 回调里重新 HAL_UART_Receive_IT，形成自动恢复闭环。",
+      "rel": ["HAL_UART_AbortReceive", "HAL_UART_Abort_IT", "HAL_UART_ErrorCallback"]
+    },
+    {
+      "name": "HAL_UART_GetState",
+      "sig": "HAL_UART_StateTypeDef HAL_UART_GetState(const UART_HandleTypeDef *huart)",
+      "cat": "中止与状态",
+      "desc": "查询串口句柄当前状态（就绪、发送忙、接收忙、错误等）。启动新传输前判断忙闲，可避免 HAL_BUSY。",
+      "params": [["huart", "串口句柄"]],
+      "ret": "HAL_UART_STATE_READY / BUSY_TX / BUSY_RX / BUSY_TX_RX / ERROR 等",
+      "ex": "if (HAL_UART_GetState(&huart1) == HAL_UART_STATE_READY) {\n  HAL_UART_Transmit_IT(&huart1, buf, len);   // 空闲才发\n}",
+      "tip": "返回值是 gState 与 RxState 的组合值（发送和接收各忙各的）。调试卡死问题时先打印它，看状态是否停在 BUSY。",
+      "rel": ["HAL_UART_GetError", "HAL_UART_Abort"]
+    },
+    {
+      "name": "HAL_UART_GetError",
+      "sig": "uint32_t HAL_UART_GetError(const UART_HandleTypeDef *huart)",
+      "cat": "中止与状态",
+      "desc": "读取错误码位掩码，指示最近一次传输出了什么错。通常在 HAL_UART_ErrorCallback 里调用。",
+      "params": [["huart", "串口句柄"]],
+      "ret": "位掩码：HAL_UART_ERROR_NONE / PE 校验 / NE 噪声 / FE 帧错误 / ORE 溢出 / DMA，可组合",
+      "ex": "uint32_t err = HAL_UART_GetError(&huart1);\nif (err & HAL_UART_ERROR_ORE) { /* 溢出：收得太慢 */ }\nif (err & HAL_UART_ERROR_FE)  { /* 帧错误：检查波特率 */ }",
+      "tip": "多个错误位可同时置位，必须用按位与（&）判断而不是 ==。错误码在下次传输开始或 Abort 时被清除，不用手动清。",
+      "rel": ["HAL_UART_ErrorCallback", "HAL_UART_GetState"]
+    },
+    {
+      "name": "HAL_UART_IRQHandler",
+      "sig": "void HAL_UART_IRQHandler(UART_HandleTypeDef *huart)",
+      "cat": "中断与回调",
+      "desc": "串口中断总入口：判断中断来源（发送空、接收非空、错误等）并分发到对应的 HAL 回调。必须在中断服务函数里调用它，_IT 系列函数才能工作。",
+      "params": [["huart", "串口句柄"]],
+      "ret": "无",
+      "ex": "void USART1_IRQHandler(void)      // 名字必须和启动文件向量表一致\n{\n  HAL_UART_IRQHandler(&huart1);   // 分发到各回调函数\n}",
+      "tip": "忘记在中断函数里调用它，所有 _IT 回调都不会触发。F103 中 USART1 的向量名是 USART1_IRQHandler，USART2 是 USART2_IRQHandler，别写错。",
+      "rel": ["HAL_UART_TxCpltCallback", "HAL_UART_RxCpltCallback", "HAL_UART_ErrorCallback"]
+    },
+    {
+      "name": "HAL_UART_TxCpltCallback",
+      "sig": "void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)",
+      "cat": "中断与回调",
+      "desc": "弱定义回调：IT 或 DMA 发送全部完成时由 HAL 自动调用。在这里置『发送完成』标志、释放缓冲区或触发下一包发送。",
+      "params": [["huart", "触发回调的串口句柄，多个串口需自行判断"]],
+      "ret": "无",
+      "ex": "volatile uint8_t tx_done = 0;\nvoid HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)\n{\n  if (huart == &huart1) tx_done = 1;   // 只置标志，主循环里处理\n}",
+      "tip": "回调运行在中断上下文，别做打印、HAL_Delay 等耗时操作。函数名必须逐字相同才能覆盖库里空的 weak 版本。",
+      "rel": ["HAL_UART_Transmit_IT", "HAL_UART_Transmit_DMA", "HAL_UART_TxHalfCpltCallback"]
+    },
+    {
+      "name": "HAL_UART_TxHalfCpltCallback",
+      "sig": "void HAL_UART_TxHalfCpltCallback(UART_HandleTypeDef *huart)",
+      "cat": "中断与回调",
+      "desc": "弱定义回调：DMA 发送完成一半时触发。配合循环 DMA 可实现『前半区发出时填充后半区』的流式发送。",
+      "params": [["huart", "串口句柄"]],
+      "ret": "无",
+      "tip": "只有 DMA 方式才有半传输中断，_IT 方式不会触发；普通（Normal）DMA 模式下半满回调意义不大。",
+      "rel": ["HAL_UART_Transmit_DMA", "HAL_UART_TxCpltCallback"]
+    },
+    {
+      "name": "HAL_UART_RxCpltCallback",
+      "sig": "void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)",
+      "cat": "中断与回调",
+      "desc": "弱定义回调：IT/DMA 接收收满预定字节数时触发。最常用的写法是每收 1 字节进回调，处理完立即重新启动接收。",
+      "params": [["huart", "串口句柄"]],
+      "ret": "无",
+      "ex": "uint8_t rx_ch;\nvoid HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)\n{\n  // ...处理 rx_ch（存入环形缓冲等）...\n  HAL_UART_Receive_IT(&huart1, &rx_ch, 1);  // 关键：重新武装接收\n}",
+      "tip": "中断接收是一次性的，回调里忘记重新调用 HAL_UART_Receive_IT 是最经典错误——只收到第一个字节后再无反应。",
+      "rel": ["HAL_UART_Receive_IT", "HAL_UART_Receive_DMA", "HAL_UART_RxHalfCpltCallback"]
+    },
+    {
+      "name": "HAL_UART_RxHalfCpltCallback",
+      "sig": "void HAL_UART_RxHalfCpltCallback(UART_HandleTypeDef *huart)",
+      "cat": "中断与回调",
+      "desc": "弱定义回调：DMA 接收存满前半区时触发。循环 DMA 模式下与 RxCplt 配合，实现『半缓冲 + 全缓冲』双段拼接处理。",
+      "params": [["huart", "串口句柄"]],
+      "ret": "无",
+      "tip": "只在 DMA 方式下触发。处理速度必须赶得上接收速度，否则数据还没处理完就被后半区新数据覆盖。",
+      "rel": ["HAL_UART_Receive_DMA", "HAL_UART_RxCpltCallback"]
+    },
+    {
+      "name": "HAL_UART_ErrorCallback",
+      "sig": "void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)",
+      "cat": "中断与回调",
+      "desc": "弱定义回调：发生校验错误、噪声、帧错误、溢出（ORE）或 DMA 错误时触发。用 HAL_UART_GetError 查具体原因。",
+      "params": [["huart", "串口句柄"]],
+      "ret": "无",
+      "ex": "void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)\n{\n  if (HAL_UART_GetError(huart) & HAL_UART_ERROR_ORE) {\n    HAL_UART_Receive_IT(&huart1, &rx_ch, 1);  // 溢出后恢复接收\n  }\n}",
+      "tip": "ORE（溢出）最常见：上一字节没及时读走新字节就到了，中断接收用全局缓冲可缓解。错误后接收流程会停，必须在回调里重新启动接收。",
+      "rel": ["HAL_UART_GetError", "HAL_UART_AbortReceive_IT", "HAL_UART_Receive_IT"]
+    },
+    {
+      "name": "HAL_UART_AbortCpltCallback",
+      "sig": "void HAL_UART_AbortCpltCallback(UART_HandleTypeDef *huart)",
+      "cat": "中断与回调",
+      "desc": "弱定义回调：HAL_UART_Abort_IT 的中止流程完成时触发，表示收发都已安全停下。在这里重启传输或做错误善后。",
+      "params": [["huart", "串口句柄"]],
+      "ret": "无",
+      "tip": "它是 Abort_IT 专属；方向性中止对应的是 HAL_UART_AbortTransmitCpltCallback / HAL_UART_AbortReceiveCpltCallback。",
+      "rel": ["HAL_UART_Abort_IT", "HAL_UART_GetError"]
+    }
+  ]
+}

@@ -1,0 +1,73 @@
+{
+  "module": "ADC",
+  "title": "ADC 模数转换",
+  "intro": "ADC 将模拟电压信号转换为数字值，STM32F103 有 2 个 12 位逐次逼近型 ADC（ADC1/ADC2），可测 0~3.3V 模拟量。",
+  "entries": [
+    {
+      "name": "HAL_ADC_Init",
+      "sig": "HAL_StatusTypeDef HAL_ADC_Init(ADC_HandleTypeDef *hadc)",
+      "cat": "初始化",
+      "desc": "按句柄 Init 字段配置 ADC：分辨率（12/10/8/6 位）、数据对齐、扫描/连续/单次模式、外部触发等。初始化后需再 ConfigChannel 指定采样通道。",
+      "params": [["hadc", "ADC 句柄，如 &hadc1"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY",
+      "ex": "hadc1.Instance = ADC1;\\nhadc1.Init.DataAlign = ADC_DATAALIGN_RIGHT;\\nhadc1.Init.ScanConvMode = ADC_SCAN_DISABLE;\\nhadc1.Init.ContinuousConvMode = DISABLE;\\nhadc1.Init.DiscontinuousConvMode = DISABLE;\\nhadc1.Init.NbrOfConversion = 1;\\nHAL_ADC_Init(&hadc1);",
+      "tip": "ADC1 的时钟来自 APB2（72MHz），ADC 最大频率 14MHz，需在 RCC 里配 ADC 预分频器。初始化前必须先开 ADC 时钟 __HAL_RCC_ADC1_CLK_ENABLE()。",
+      "rel": ["HAL_ADC_DeInit", "HAL_ADC_ConfigChannel"]
+    },
+    {
+      "name": "HAL_ADC_ConfigChannel",
+      "sig": "HAL_StatusTypeDef HAL_ADC_ConfigChannel(ADC_HandleTypeDef *hadc, const ADC_ChannelConfTypeDef *sConfig)",
+      "cat": "初始化",
+      "desc": "配置 ADC 采样通道：指定采样引脚（通道号）、采样周期（影响转换精度和速度）。每个使用的通道都要单独调用一次。",
+      "params": [["hadc", "ADC 句柄，如 &hadc1"], ["sConfig", "ADC_ChannelConfTypeDef 通道配置结构体"]],
+      "ret": "HAL_OK / HAL_ERROR",
+      "ex": "ADC_ChannelConfTypeDef sConfig = {0};\\nsConfig.Channel = ADC_CHANNEL_0;    // PA0\\nsConfig.Rank = ADC_REGULAR_RANK_1;\\nsConfig.SamplingTime = ADC_SAMPLETIME_55CYCLES_5;\\nHAL_ADC_ConfigChannel(&hadc1, &sConfig);",
+      "tip": "采样周期越长值越稳但越慢：55.5 周期约 4µs（14MHz），适合大多数传感器。同一 ADC 的多个通道用扫描模式（ScanConvMode = ENABLE）轮流采集。",
+      "rel": ["HAL_ADC_Init", "HAL_ADC_Start"]
+    },
+    {
+      "name": "HAL_ADC_Start",
+      "sig": "HAL_StatusTypeDef HAL_ADC_Start(ADC_HandleTypeDef *hadc)",
+      "cat": "转换控制",
+      "desc": "启动 ADC 转换：单次模式下一次转换后自动停止；连续模式（ContinuousConvMode = ENABLE）下不断重复转换。轮询方式读结果前先调 Start 再调 PollForConversion。",
+      "params": [["hadc", "ADC 句柄，如 &hadc1"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY",
+      "ex": "HAL_ADC_Start(&hadc1);\\nif (HAL_ADC_PollForConversion(&hadc1, 10) == HAL_OK) {\\n  uint32_t val = HAL_ADC_GetValue(&hadc1);\\n}",
+      "tip": "单次模式每次 Start 只转一次，想再测要重新 Start。连续模式下要停止用 HAL_ADC_Stop。",
+      "rel": ["HAL_ADC_Stop", "HAL_ADC_PollForConversion", "HAL_ADC_Start_IT"]
+    },
+    {
+      "name": "HAL_ADC_PollForConversion",
+      "sig": "HAL_StatusTypeDef HAL_ADC_PollForConversion(ADC_HandleTypeDef *hadc, uint32_t Timeout)",
+      "cat": "转换控制",
+      "desc": "阻塞等待转换完成：轮询 EOC 标志，转换结束返回 HAL_OK，超时返回 HAL_TIMEOUT。配合 HAL_ADC_Start 使用。",
+      "params": [["hadc", "ADC 句柄"], ["Timeout", "超时 ms"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_TIMEOUT",
+      "ex": "HAL_ADC_Start(&hadc1);\\nHAL_ADC_PollForConversion(&hadc1, 100);  // 等 100ms",
+      "tip": "超时可传 HAL_MAX_DELAY 一直等，但生产代码建议给个合理超时防止死等。连续模式下每次转换完都要重新 PollForConversion，超时设周期值即可。",
+      "rel": ["HAL_ADC_Start", "HAL_ADC_GetValue"]
+    },
+    {
+      "name": "HAL_ADC_GetValue",
+      "sig": "uint32_t HAL_ADC_GetValue(ADC_HandleTypeDef *hadc)",
+      "cat": "转换控制",
+      "desc": "读取最近一次转换结果的数值（读 DR 寄存器）。12 位模式返回 0~4095，电压 = 3.3V × value / 4095。必须在转换完成后调用（PollForConversion 返回 HAL_OK 或进转换完成回调后）。",
+      "params": [["hadc", "ADC 句柄"]],
+      "ret": "转换值：12 位模式下 0~4095",
+      "ex": "if (HAL_ADC_PollForConversion(&hadc1, 10) == HAL_OK) {\\n  uint32_t val = HAL_ADC_GetValue(&hadc1);\\n  float volt = 3.3f * val / 4095.0f;\\n}",
+      "tip": "返回低 16 位有效，高 16 位恒为 0。采集多路时在回调里读值保存到数组，避免前后两次读之间通道被切换。",
+      "rel": ["HAL_ADC_Start", "HAL_ADC_PollForConversion"]
+    },
+    {
+      "name": "HAL_ADC_Start_IT",
+      "sig": "HAL_StatusTypeDef HAL_ADC_Start_IT(ADC_HandleTypeDef *hadc)",
+      "cat": "转换控制",
+      "desc": "中断方式启动转换：启动后立即返回，转换完成后进中断调用 HAL_ADC_ConvCpltCallback 回调，在里面读值。不阻塞 CPU，适合定时采集。",
+      "params": [["hadc", "ADC 句柄"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY",
+      "ex": "HAL_ADC_Start_IT(&hadc1);\\n// 完成后在 HAL_ADC_ConvCpltCallback 里调用 HAL_ADC_GetValue",
+      "tip": "前提是 NVIC 已使能 ADC1_IRQn。回调里记得再读值，读值清除 EOC 标志后中断不会立即再进。",
+      "rel": ["HAL_ADC_ConvCpltCallback", "HAL_ADC_Stop"]
+    }
+  ]
+}

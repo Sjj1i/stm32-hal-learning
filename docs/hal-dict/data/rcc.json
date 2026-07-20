@@ -1,0 +1,171 @@
+{
+  "module": "RCC",
+  "title": "RCC 时钟控制",
+  "intro": "复位与时钟控制器：选择时钟源、配置 PLL 倍频与总线分频、开关各外设时钟，是一切外设正常工作的前提。",
+  "entries": [
+    {
+      "name": "HAL_RCC_OscConfig",
+      "sig": "HAL_StatusTypeDef HAL_RCC_OscConfig(const RCC_OscInitTypeDef  *RCC_OscInitStruct)",
+      "cat": "时钟配置",
+      "desc": "配置振荡器（HSE/HSI/LSE/LSI）的启停状态以及 PLL 的时钟源和倍频系数。这是切换系统时钟的第一步：先把晶振和 PLL 配好，再用 HAL_RCC_ClockConfig 把 SYSCLK 切过去。",
+      "params": [["RCC_OscInitStruct", "振荡器配置结构体指针，含 OscillatorType、HSEState、PLL 等字段"]],
+      "ret": "HAL_OK 成功 / HAL_ERROR 失败（如 HSE 起振超时）",
+      "ex": "RCC_OscInitTypeDef osc = {0};\nosc.OscillatorType = RCC_OSCILLATORTYPE_HSE;\nosc.HSEState = RCC_HSE_ON;\nosc.PLL.PLLState = RCC_PLL_ON;\nosc.PLL.PLLSource = RCC_PLLSOURCE_HSE;\nosc.PLL.PLLMUL = RCC_PLL_MUL9;  // 8MHz × 9 = 72MHz\nHAL_RCC_OscConfig(&osc);",
+      "tip": "F103 的 PLL 源只有 HSE 或 HSI/2 两种，倍频后不得超过 72MHz；只有在 OscillatorType 里声明的振荡器才会被本函数配置。",
+      "rel": ["HAL_RCC_ClockConfig", "HAL_RCC_GetSysClockFreq"]
+    },
+    {
+      "name": "HAL_RCC_ClockConfig",
+      "sig": "HAL_StatusTypeDef HAL_RCC_ClockConfig(const RCC_ClkInitTypeDef  *RCC_ClkInitStruct, uint32_t FLatency)",
+      "cat": "时钟配置",
+      "desc": "选择系统时钟源（HSI/HSE/PLLCLK）并配置 AHB、APB1、APB2 总线分频，同时按 FLatency 设置 Flash 等待周期。在 HAL_RCC_OscConfig 之后调用，完成 8MHz 到 72MHz 的切换。",
+      "params": [["RCC_ClkInitStruct", "总线时钟配置结构体指针"], ["FLatency", "Flash 等待周期，72MHz 时必须 FLASH_LATENCY_2"]],
+      "ret": "HAL_OK 成功 / HAL_ERROR 失败",
+      "ex": "RCC_ClkInitTypeDef clk = {0};\nclk.ClockType = RCC_CLOCKTYPE_SYSCLK | RCC_CLOCKTYPE_HCLK\n              | RCC_CLOCKTYPE_PCLK1 | RCC_CLOCKTYPE_PCLK2;\nclk.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK;\nclk.AHBCLKDivider  = RCC_SYSCLK_DIV1;  // HCLK  72MHz\nclk.APB1CLKDivider = RCC_HCLK_DIV2;    // PCLK1 36MHz\nclk.APB2CLKDivider = RCC_HCLK_DIV1;    // PCLK2 72MHz\nHAL_RCC_ClockConfig(&clk, FLASH_LATENCY_2);",
+      "tip": "APB1 上限 36MHz 必须 2 分频；72MHz 时 Flash 等待必须设 FLASH_LATENCY_2，否则程序跑飞。成功后函数会更新 SystemCoreClock 并重配 SysTick。",
+      "rel": ["HAL_RCC_OscConfig", "HAL_RCC_GetHCLKFreq"]
+    },
+    {
+      "name": "HAL_RCC_DeInit",
+      "sig": "HAL_StatusTypeDef HAL_RCC_DeInit(void)",
+      "cat": "时钟配置",
+      "desc": "把 RCC 恢复为复位状态：关闭 HSE/PLL 及时钟中断、切回 HSI 8MHz 作系统时钟，并更新 SystemCoreClock。跳转 Bootloader 前调用可让时钟回到已知状态。",
+      "params": [],
+      "ret": "HAL_OK 成功 / HAL_ERROR 失败",
+      "ex": "HAL_RCC_DeInit();  // 时钟回到复位态，SYSCLK = HSI 8MHz",
+      "tip": "它不会关闭各外设的总线时钟使能位，需要的话还要逐个调用 __HAL_RCC_xxx_CLK_DISABLE。",
+      "rel": ["HAL_RCC_OscConfig", "HAL_DeInit"]
+    },
+    {
+      "name": "HAL_RCC_GetSysClockFreq",
+      "sig": "uint32_t HAL_RCC_GetSysClockFreq(void)",
+      "cat": "时钟查询",
+      "desc": "根据 RCC 寄存器的实际配置计算当前系统时钟 SYSCLK 频率（Hz）。运行时确认时钟是否真的切到了预期的 72MHz 就用它。",
+      "params": [],
+      "ret": "SYSCLK 频率，单位 Hz",
+      "ex": "if (HAL_RCC_GetSysClockFreq() != 72000000UL) {\n  Error_Handler();  // 时钟没切到 72MHz\n}",
+      "tip": "它按寄存器现场计算而不是读缓存，HSE 频率依赖 HSE_VALUE 宏与板载晶振一致（Blue Pill 为 8MHz）。",
+      "rel": ["HAL_RCC_GetHCLKFreq", "HAL_RCC_ClockConfig"]
+    },
+    {
+      "name": "HAL_RCC_GetHCLKFreq",
+      "sig": "uint32_t HAL_RCC_GetHCLKFreq(void)",
+      "cat": "时钟查询",
+      "desc": "返回 AHB 总线时钟 HCLK（即 CPU 主频）频率，标准 72MHz 配置下为 72000000。内核、SysTick、DMA 都挂在 HCLK 之下。",
+      "params": [],
+      "ret": "HCLK 频率，单位 Hz",
+      "ex": "uint32_t cpu = HAL_RCC_GetHCLKFreq();  // 72000000",
+      "tip": "内部直接返回 SystemCoreClock；改过时钟树后先确认该变量已更新（HAL_RCC_ClockConfig 会自动做）。",
+      "rel": ["HAL_RCC_GetPCLK1Freq", "HAL_RCC_GetPCLK2Freq"]
+    },
+    {
+      "name": "HAL_RCC_GetPCLK1Freq",
+      "sig": "uint32_t HAL_RCC_GetPCLK1Freq(void)",
+      "cat": "时钟查询",
+      "desc": "返回 APB1 总线时钟 PCLK1 频率（72MHz 配置下为 36MHz）。USART2/3、I2C、TIM2~4 等都由它驱动，算波特率分频和定时器时基时要用。",
+      "params": [],
+      "ret": "PCLK1 频率，单位 Hz",
+      "ex": "uint32_t apb1 = HAL_RCC_GetPCLK1Freq();  // 36000000",
+      "tip": "F1 经典坑：APB1 分频系数不为 1 时，挂在 APB1 上的定时器时钟会自动 ×2，即 TIM2~4 实际是 72MHz 而不是 36MHz。",
+      "rel": ["HAL_RCC_GetHCLKFreq", "HAL_RCC_GetPCLK2Freq"]
+    },
+    {
+      "name": "HAL_RCC_GetPCLK2Freq",
+      "sig": "uint32_t HAL_RCC_GetPCLK2Freq(void)",
+      "cat": "时钟查询",
+      "desc": "返回 APB2 总线时钟 PCLK2 频率（72MHz 配置下为 72MHz）。GPIO、AFIO、ADC、USART1、SPI1、TIM1 都挂在 APB2 上。",
+      "params": [],
+      "ret": "PCLK2 频率，单位 Hz",
+      "ex": "uint32_t apb2 = HAL_RCC_GetPCLK2Freq();  // 72000000",
+      "tip": "与 APB1 同理，APB2 分频不为 1 时 TIM1 时钟也会 ×2；ADC 时钟由 PCLK2 再分频且不得超过 14MHz。",
+      "rel": ["HAL_RCC_GetHCLKFreq", "HAL_RCCEx_PeriphCLKConfig"]
+    },
+    {
+      "name": "HAL_RCC_MCOConfig",
+      "sig": "void HAL_RCC_MCOConfig(uint32_t RCC_MCOx, uint32_t RCC_MCOSource, uint32_t RCC_MCODiv)",
+      "cat": "时钟配置",
+      "desc": "把内部时钟从 MCO 引脚（F103 为 PA8）输出，源可选 SYSCLK/HSI/HSE/PLL/2。用示波器或逻辑分析仪量这个脚，就能直观验证时钟频率是否配对了。",
+      "params": [["RCC_MCOx", "MCO 编号，F1 固定 RCC_MCO1"], ["RCC_MCOSource", "输出时钟源，如 RCC_MCO1SOURCE_SYSCLK"], ["RCC_MCODiv", "分频系数，F1 只有 RCC_MCODIV_1"]],
+      "ex": "HAL_RCC_MCOConfig(RCC_MCO1, RCC_MCO1SOURCE_PLLCLK, RCC_MCODIV_1);\n// PA8 输出 PLL/2 = 36MHz 方波",
+      "tip": "函数内部会自动开 GPIOA 时钟并把 PA8 设为复用推挽，无需自己配引脚；F1 的 MCO 不支持分频。",
+      "rel": ["HAL_RCC_GetSysClockFreq"]
+    },
+    {
+      "name": "HAL_RCC_EnableCSS",
+      "sig": "void HAL_RCC_EnableCSS(void)",
+      "cat": "时钟安全",
+      "desc": "使能时钟安全系统 CSS：当 HSE 失效（晶振损坏、停振）时，硬件自动把系统时钟切回 HSI 并触发 NMI 中断。对可靠性有要求的产品建议开启。",
+      "params": [],
+      "ex": "HAL_RCC_EnableCSS();  // HSE 故障时自动回落到 HSI",
+      "tip": "CSS 触发后进 NMI 中断，需在 HAL_RCC_CSSCallback 里做降级处理；每次重新配置 HSE 后都要再次调用本函数。",
+      "rel": ["HAL_RCC_OscConfig"]
+    },
+    {
+      "name": "HAL_RCCEx_PeriphCLKConfig",
+      "sig": "HAL_StatusTypeDef HAL_RCCEx_PeriphCLKConfig(RCC_PeriphCLKInitTypeDef  *PeriphClkInit)",
+      "cat": "外设时钟",
+      "desc": "配置 RTC、ADC、USB 等外设的专用时钟来源与分频（这些外设不直接吃总线时钟）。例如 ADC 时钟由 PCLK2 分频得到，RTC 可选 LSE/LSI/HSE÷128。",
+      "params": [["PeriphClkInit", "外设时钟配置结构体指针，含 PeriphClockSelection 及各外设时钟字段"]],
+      "ret": "HAL_OK 成功 / HAL_ERROR 失败",
+      "ex": "RCC_PeriphCLKInitTypeDef pclk = {0};\npclk.PeriphClockSelection = RCC_PERIPHCLK_ADC;\npclk.AdcClockSelection = RCC_ADCPCLK2_DIV6;  // 72/6 = 12MHz\nHAL_RCCEx_PeriphCLKConfig(&pclk);",
+      "tip": "ADC 时钟不能超过 14MHz，72MHz 下只能选 DIV6 或 DIV8；配 RTC 时钟前要先开备份域写访问。",
+      "rel": ["HAL_RCC_OscConfig", "HAL_RCC_GetPCLK2Freq"]
+    },
+    {
+      "name": "__HAL_RCC_GPIOA_CLK_ENABLE",
+      "sig": "__HAL_RCC_GPIOA_CLK_ENABLE()",
+      "cat": "时钟使能",
+      "desc": "使能 GPIOA 端口的总线时钟（APB2）。STM32 复位后外设时钟默认全部关闭，配置任何 GPIOA 引脚之前必须先调用它，否则写寄存器无效。同系列还有 GPIOB/GPIOC/GPIOD 等宏。",
+      "ex": "__HAL_RCC_GPIOA_CLK_ENABLE();\nGPIO_InitTypeDef gpio = {0};\ngpio.Pin   = GPIO_PIN_5;\ngpio.Mode  = GPIO_MODE_OUTPUT_PP;\ngpio.Speed = GPIO_SPEED_FREQ_LOW;\nHAL_GPIO_Init(GPIOA, &gpio);",
+      "tip": "最常见新手错误：没开时钟就 HAL_GPIO_Init，引脚完全不工作且编译运行都不报错。CubeMX 会把这些宏放进 MSP 初始化自动开好。",
+      "rel": ["__HAL_RCC_AFIO_CLK_ENABLE", "__HAL_RCC_USART1_CLK_ENABLE"]
+    },
+    {
+      "name": "__HAL_RCC_AFIO_CLK_ENABLE",
+      "sig": "__HAL_RCC_AFIO_CLK_ENABLE()",
+      "cat": "时钟使能",
+      "desc": "使能 AFIO（复用功能 IO）时钟（APB2）。F1 中凡是用 EXTI 外部中断、引脚重映射（Remap）、事件输出，都必须先开它——这是 F1 区别于 F4 等后续系列的特别之处。",
+      "ex": "__HAL_RCC_AFIO_CLK_ENABLE();   // 用 EXTI 前必须开启\n__HAL_RCC_GPIOA_CLK_ENABLE();\n/* 再配置 PA0 为外部中断输入 */",
+      "tip": "F1 调 EXTI 最常见错误就是忘开 AFIO 时钟：中断线映射写不进去，中断永远不触发，而且没有任何报错。",
+      "rel": ["__HAL_RCC_GPIOA_CLK_ENABLE"]
+    },
+    {
+      "name": "__HAL_RCC_USART1_CLK_ENABLE",
+      "sig": "__HAL_RCC_USART1_CLK_ENABLE()",
+      "cat": "时钟使能",
+      "desc": "使能 USART1 外设时钟（挂在 APB2，72MHz）。在 HAL_UART_Init 之前调用，通常写在 HAL_UART_MspInit 回调里；同时别忘了 TX/RX 引脚所在 GPIO 端口的时钟。",
+      "ex": "void HAL_UART_MspInit(UART_HandleTypeDef *huart)\n{\n  __HAL_RCC_USART1_CLK_ENABLE();  // 串口 1 时钟\n  __HAL_RCC_GPIOA_CLK_ENABLE();   // PA9/PA10 端口时钟\n}",
+      "tip": "USART1 在 APB2 而 USART2/3 在 APB1，总线不同使能宏也不同，波特率计算的时钟基准（72MHz vs 36MHz）也跟着不同。",
+      "rel": ["__HAL_RCC_DMA1_CLK_ENABLE", "__HAL_RCC_GPIOA_CLK_ENABLE"]
+    },
+    {
+      "name": "__HAL_RCC_DMA1_CLK_ENABLE",
+      "sig": "__HAL_RCC_DMA1_CLK_ENABLE()",
+      "cat": "时钟使能",
+      "desc": "使能 DMA1 控制器时钟（AHB 总线）。使用任何 DMA1 通道（串口 DMA 收发、ADC DMA 采样等）之前必须调用，否则 DMA 寄存器写不进去。",
+      "ex": "__HAL_RCC_DMA1_CLK_ENABLE();  // 先开 DMA1 时钟\nHAL_UART_Receive_DMA(&huart1, rx_buf, 64);",
+      "tip": "DMA 挂在 AHB 而不是 APB，使能宏在头文件的 AHB 组里；F103C8T6 只有 DMA1 没有 DMA2。",
+      "rel": ["__HAL_RCC_USART1_CLK_ENABLE"]
+    },
+    {
+      "name": "__HAL_RCC_GET_FLAG",
+      "sig": "__HAL_RCC_GET_FLAG(RCC_FLAG_PORRST)",
+      "cat": "标志查询",
+      "desc": "查询 RCC 各种状态标志：振荡器就绪（HSERDY/HSIRDY/PLLRDY/LSERDY/LSIRDY）以及复位来源标志（PORRST/PINRST/SFTRST/IWDGRST/WWDGRST/LPWRRST）。常用于开机判断本次复位的原因。",
+      "params": [["__FLAG__", "要查询的标志，如 RCC_FLAG_IWDGRST"]],
+      "ret": "标志置位返回非 0，未置位返回 0",
+      "ex": "if (__HAL_RCC_GET_FLAG(RCC_FLAG_IWDGRST)) {\n  /* 上次是独立看门狗引起的复位 */\n  __HAL_RCC_CLEAR_RESET_FLAGS();\n}",
+      "tip": "复位标志会一直保持到软件清除，判断完一定要调 __HAL_RCC_CLEAR_RESET_FLAGS，否则下次开机读到的是上次的旧值。",
+      "rel": ["__HAL_RCC_CLEAR_RESET_FLAGS"]
+    },
+    {
+      "name": "__HAL_RCC_CLEAR_RESET_FLAGS",
+      "sig": "__HAL_RCC_CLEAR_RESET_FLAGS()",
+      "cat": "标志查询",
+      "desc": "一次性清除 RCC->CSR 中的全部复位来源标志（置位 RMVF 位）。在读取并处理完复位原因之后调用，保证下次复位时读到干净的状态。",
+      "ex": "if (__HAL_RCC_GET_FLAG(RCC_FLAG_PINRST)) {\n  /* 由 NRST 引脚复位 */\n}\n__HAL_RCC_CLEAR_RESET_FLAGS();  // 清除全部复位标志",
+      "tip": "它清的是所有复位标志而不是某一个，必须在所有标志都判断完之后最后调用。",
+      "rel": ["__HAL_RCC_GET_FLAG"]
+    }
+  ]
+}

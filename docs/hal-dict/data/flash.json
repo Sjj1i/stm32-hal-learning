@@ -1,0 +1,99 @@
+{
+  "module": "FLASH",
+  "title": "片内 Flash 读写",
+  "intro": "STM32F1 的片内 Flash 按页擦除、按半字编程，写前必须解锁+擦除；常把最后一两页当 EEPROM 用，保存设备参数和校准数据。",
+  "entries": [
+    {
+      "name": "HAL_FLASH_Unlock",
+      "sig": "HAL_StatusTypeDef HAL_FLASH_Unlock(void)",
+      "cat": "解锁与锁定",
+      "desc": "解锁 Flash 控制寄存器，之后才能执行擦除和编程。任何写 Flash 的标准流程都是：解锁 → 擦除 → 编程 → 上锁。",
+      "ret": "HAL_OK / HAL_ERROR",
+      "ex": "if (HAL_FLASH_Unlock() == HAL_OK) {\n  // 现在可以擦除/编程了\n}",
+      "tip": "上电后 Flash 默认是锁着的，不解锁直接擦写会静默失败（不报错但没效果），这是初学者最常见的坑。",
+      "rel": ["HAL_FLASH_Lock", "HAL_FLASHEx_Erase"]
+    },
+    {
+      "name": "HAL_FLASH_Lock",
+      "sig": "HAL_StatusTypeDef HAL_FLASH_Lock(void)",
+      "cat": "解锁与锁定",
+      "desc": "重新锁定 Flash，结束本次擦写会话。操作完立即上锁是好习惯，可防止程序跑飞后误擦程序区，把固件毁掉。",
+      "ret": "HAL_OK / HAL_ERROR",
+      "ex": "HAL_FLASH_Program(FLASH_TYPEPROGRAM_HALFWORD, 0x0800FC00, 0x1234);\nHAL_FLASH_Lock();  // 写完立刻上锁",
+      "tip": "解锁后忘了上锁，跑飞的代码一旦误执行擦写流程就可能损坏程序本身。",
+      "rel": ["HAL_FLASH_Unlock"]
+    },
+    {
+      "name": "HAL_FLASH_Program",
+      "sig": "HAL_StatusTypeDef HAL_FLASH_Program(uint32_t TypeProgram, uint32_t Address, uint64_t Data)",
+      "cat": "编程写入",
+      "desc": "向指定地址写入数据。F1 硬件按半字（16 位）编程，TypeProgram 常填 FLASH_TYPEPROGRAM_HALFWORD；地址必须 2 字节对齐，且所在页必须先擦除过。",
+      "params": [["TypeProgram", "FLASH_TYPEPROGRAM_HALFWORD（16 位，最常用）/ WORD / DOUBLEWORD"], ["Address", "目标地址，如 0x0800FC00，需按半字对齐"], ["Data", "要写的数据，半字模式取低 16 位"]],
+      "ret": "HAL_OK / HAL_ERROR",
+      "ex": "HAL_FLASH_Unlock();\nHAL_FLASH_Program(FLASH_TYPEPROGRAM_HALFWORD, 0x0800FC00, 0x1234);\nHAL_FLASH_Lock();",
+      "tip": "Flash 写只能把位从 1 变 0，想改写同一地址必须先整页擦除；C8T6 共 64KB，最后一页起始地址 0x0800FC00、页大小 1KB，当参数区用别碰代码区。",
+      "rel": ["HAL_FLASHEx_Erase", "HAL_FLASH_GetError"]
+    },
+    {
+      "name": "HAL_FLASHEx_Erase",
+      "sig": "HAL_StatusTypeDef HAL_FLASHEx_Erase(FLASH_EraseInitTypeDef *pEraseInit, uint32_t *PageError)",
+      "cat": "解锁与擦写",
+      "desc": "按页擦除或整片擦除（Mass erase），擦除后整页恢复为 0xFF。这是写 Flash 前的必备步骤；PageError 返回出错的页地址，可用于定位坏页。",
+      "params": [["pEraseInit", "擦除配置结构体（TypeErase/Banks/PageAddress/NbPages）"], ["PageError", "输出：擦除失败的页地址，全部成功为 0xFFFFFFFF"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_TIMEOUT",
+      "ex": "FLASH_EraseInitTypeDef erase = {0};\nuint32_t err = 0;\nerase.TypeErase = FLASH_TYPEERASE_PAGES;\nerase.Banks = FLASH_BANK_1;\nerase.PageAddress = 0x0800FC00;  // C8T6 最后一页\nerase.NbPages = 1;\nHAL_FLASH_Unlock();\nHAL_FLASHEx_Erase(&erase, &err);\nHAL_FLASH_Lock();",
+      "tip": "千万别擦到自己代码正在运行的页；擦除期间 CPU 从 Flash 取指会停顿，中断响应也会跟着变慢。",
+      "rel": ["HAL_FLASH_Unlock", "HAL_FLASH_Program"]
+    },
+    {
+      "name": "HAL_FLASHEx_Erase_IT",
+      "sig": "HAL_StatusTypeDef HAL_FLASHEx_Erase_IT(FLASH_EraseInitTypeDef *pEraseInit)",
+      "cat": "解锁与擦写",
+      "desc": "中断方式擦除：调用后立即返回，擦除完成触发 FLASH 中断并回调 HAL_FLASH_EndOfOperationCallback。需要擦多页又不想长时间阻塞时使用。",
+      "params": [["pEraseInit", "擦除配置结构体（同阻塞版）"]],
+      "ret": "HAL_OK / HAL_ERROR",
+      "ex": "HAL_FLASH_Unlock();\nHAL_FLASHEx_Erase_IT(&erase);  // 立即返回，结果在回调里拿",
+      "tip": "必须使能 FLASH_IRQn 并在中断里调 HAL_FLASH_IRQHandler；小容量芯片只擦一两页时，直接用阻塞版更简单可靠。",
+      "rel": ["HAL_FLASH_IRQHandler", "HAL_FLASHEx_Erase"]
+    },
+    {
+      "name": "HAL_FLASH_IRQHandler",
+      "sig": "void HAL_FLASH_IRQHandler(void)",
+      "cat": "解锁与擦写",
+      "desc": "FLASH 中断处理函数，配合 HAL_FLASHEx_Erase_IT / HAL_FLASH_Program_IT 使用：推进擦写状态机，完成后调用 HAL_FLASH_EndOfOperationCallback，出错调用 HAL_FLASH_OperationErrorCallback。",
+      "ex": "void FLASH_IRQHandler(void)\n{\n  HAL_FLASH_IRQHandler();\n}",
+      "tip": "用 IT 版擦写却忘了在 FLASH_IRQHandler 里调它，回调永远不会触发，程序表现就像“擦除没反应”。",
+      "rel": ["HAL_FLASHEx_Erase_IT"]
+    },
+    {
+      "name": "HAL_FLASH_OB_Unlock",
+      "sig": "HAL_StatusTypeDef HAL_FLASH_OB_Unlock(void)",
+      "cat": "选项字节",
+      "desc": "解锁选项字节区域，之后才能修改读保护（RDP）、页写保护（WRP）和用户选项字节。需在 HAL_FLASH_Unlock 之后再调用。",
+      "ret": "HAL_OK / HAL_ERROR",
+      "ex": "HAL_FLASH_Unlock();\nHAL_FLASH_OB_Unlock();  // 现在可以改选项字节了",
+      "tip": "误开 RDP Level 1 后调试器会连不上芯片，解除需整片擦除；玩选项字节前先想清楚。",
+      "rel": ["HAL_FLASH_OB_Lock", "HAL_FLASH_Unlock"]
+    },
+    {
+      "name": "HAL_FLASH_OB_Lock",
+      "sig": "HAL_StatusTypeDef HAL_FLASH_OB_Lock(void)",
+      "cat": "选项字节",
+      "desc": "锁定选项字节区域，结束选项字节修改会话。改完选项字节后调用，防止意外改动保护配置。",
+      "ret": "HAL_OK / HAL_ERROR",
+      "ex": "HAL_FLASH_OB_Lock();\nHAL_FLASH_Lock();",
+      "tip": "选项字节改动要复位后才生效（可用 HAL_FLASH_OB_Launch 触发复位），改完别以为立即起作用。",
+      "rel": ["HAL_FLASH_OB_Unlock"]
+    },
+    {
+      "name": "HAL_FLASH_GetError",
+      "sig": "uint32_t HAL_FLASH_GetError(void)",
+      "cat": "状态与错误",
+      "desc": "返回最近一次 Flash 操作的错误码：HAL_FLASH_ERROR_PROG（编程错误）、HAL_FLASH_ERROR_WRP（目标页被写保护）、HAL_FLASH_ERROR_OPTV（选项字节校验失败）等。擦写失败时先查它定位原因。",
+      "ret": "错误码，0（HAL_FLASH_ERROR_NONE）表示无错误",
+      "ex": "if (HAL_FLASH_Program(FLASH_TYPEPROGRAM_HALFWORD, addr, data) != HAL_OK) {\n  uint32_t e = HAL_FLASH_GetError();  // 看看到底是什么错\n}",
+      "tip": "返回 WRP 错误多半是页被选项字节写保护了；返回 PROG 错误通常是目标地址没擦除过或没对齐。",
+      "rel": ["HAL_FLASH_Program", "HAL_FLASHEx_Erase"]
+    }
+  ]
+}

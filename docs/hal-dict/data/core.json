@@ -1,0 +1,112 @@
+{
+  "module": "HAL",
+  "title": "HAL 内核",
+  "intro": "HAL 库的根基：初始化、毫秒时基（SysTick）与阻塞延时，是每个 HAL 工程 main() 的第一站。",
+  "entries": [
+    {
+      "name": "HAL_Init",
+      "sig": "HAL_StatusTypeDef HAL_Init(void)",
+      "cat": "初始化",
+      "desc": "初始化 HAL 库：复位所有外设寄存器、初始化 Flash 接口、把 SysTick 配置为 1ms 时基并调用弱函数 HAL_MspInit。必须在 main() 最开始、调用任何其他 HAL 函数之前执行。",
+      "params": [],
+      "ret": "HAL_OK 成功 / HAL_ERROR 失败",
+      "ex": "int main(void)\n{\n  HAL_Init();            // 必须先初始化 HAL\n  SystemClock_Config();  // 再切到 72MHz\n  while (1) { }\n}",
+      "tip": "HAL_Init 之后系统时钟仍是默认的 HSI 8MHz，切到 72MHz 要靠 HAL_RCC_OscConfig + HAL_RCC_ClockConfig，别指望它帮你配时钟。",
+      "rel": ["HAL_MspInit", "HAL_InitTick", "HAL_DeInit"]
+    },
+    {
+      "name": "HAL_DeInit",
+      "sig": "HAL_StatusTypeDef HAL_DeInit(void)",
+      "cat": "初始化",
+      "desc": "把 HAL 层资源恢复到复位状态：复位外设、关闭 NVIC 全部中断、禁用 SysTick。常用于跳转到 Bootloader/IAP 程序之前，给下一段程序一个干净的环境。",
+      "params": [],
+      "ret": "HAL_OK 成功 / HAL_ERROR 失败",
+      "ex": "HAL_DeInit();       // 清理 HAL 资源\nHAL_RCC_DeInit();   // 时钟回到复位态\nJumpToBootloader(); // 跳转到 Bootloader",
+      "tip": "它只复位 HAL 层，外设时钟是否关闭取决于你的 HAL_MspDeInit；跳转前通常还要 __disable_irq() 并手动关掉剩余时钟。",
+      "rel": ["HAL_Init"]
+    },
+    {
+      "name": "HAL_MspInit",
+      "sig": "void HAL_MspInit(void)",
+      "cat": "初始化",
+      "desc": "MCU 级底层初始化回调，由 HAL_Init 内部调用。库中是弱（weak）空实现，用户可重写它来开启基础外设时钟、配置调试接口等。CubeMX 会在其中开启 AFIO 和 PWR 时钟。",
+      "params": [],
+      "ex": "void HAL_MspInit(void)\n{\n  __HAL_RCC_AFIO_CLK_ENABLE();  // 复用功能时钟\n  __HAL_RCC_PWR_CLK_ENABLE();   // 电源接口时钟\n}",
+      "tip": "它是弱函数，在自己代码里重新定义同名函数即可覆盖，不要直接改库文件；每个外设还有各自的 HAL_xxx_MspInit 回调。",
+      "rel": ["HAL_Init"]
+    },
+    {
+      "name": "HAL_InitTick",
+      "sig": "HAL_StatusTypeDef HAL_InitTick(uint32_t TickPriority)",
+      "cat": "时基",
+      "desc": "把 SysTick 配置为 1kHz（1ms）时基并按给定优先级使能其中断。HAL_Init 会自动调用；HAL_RCC_ClockConfig 改变 HCLK 后也会回调它重新装载计数，保证 1ms 节拍不变。一般不需要手动调用。",
+      "params": [["TickPriority", "SysTick 中断抢占优先级（0~15，数值越小优先级越高）"]],
+      "ret": "HAL_OK 成功 / HAL_ERROR 失败",
+      "ex": "/* 一般无需手动调用，HAL_Init 内部已配置 */\nHAL_InitTick(TICK_INT_PRIORITY);",
+      "tip": "自己改过系统时钟后若没有走 HAL_RCC_ClockConfig，必须重新调用本函数，否则 HAL_Delay 的毫秒不再是毫秒。",
+      "rel": ["HAL_IncTick", "HAL_GetTick", "HAL_SYSTICK_Config"]
+    },
+    {
+      "name": "HAL_Delay",
+      "sig": "void HAL_Delay(uint32_t Delay)",
+      "cat": "时基",
+      "desc": "阻塞式毫秒延时，基于 SysTick 维护的 uwTick 计数实现。适合上电初始化等待、LED 闪烁这类简单节拍控制，对精度要求不高。",
+      "params": [["Delay", "延时毫秒数，内部会多等 1 个 Tick 以保证不小于该值"]],
+      "ex": "HAL_GPIO_TogglePin(GPIOC, GPIO_PIN_13);\nHAL_Delay(500);  // 阻塞 500ms，LED 每半秒翻转",
+      "tip": "它靠 SysTick 中断递增计数：在中断里调用时若 SysTick 优先级更低会死等；HAL_SuspendTick 挂起期间调用也永远不返回。",
+      "rel": ["HAL_GetTick", "HAL_SuspendTick", "HAL_IncTick"]
+    },
+    {
+      "name": "HAL_GetTick",
+      "sig": "uint32_t HAL_GetTick(void)",
+      "cat": "时基",
+      "desc": "返回自 HAL_Init 以来经过的毫秒数（全局变量 uwTick）。常用于非阻塞计时：记录上次时间戳，差值到达间隔就执行一次任务，避免 HAL_Delay 把 CPU 卡死。",
+      "params": [],
+      "ret": "当前毫秒计数值，32 位无符号，约 49.7 天回绕",
+      "ex": "static uint32_t last = 0;\nif (HAL_GetTick() - last >= 1000) {\n  last = HAL_GetTick();\n  /* 每秒执行一次的任务 */\n}",
+      "tip": "用无符号减法判断经过时间（如示例写法）天然容忍回绕；不要写成 HAL_GetTick() > last + 1000，回绕时会出错。",
+      "rel": ["HAL_IncTick", "HAL_Delay"]
+    },
+    {
+      "name": "HAL_IncTick",
+      "sig": "void HAL_IncTick(void)",
+      "cat": "时基",
+      "desc": "把全局毫秒计数 uwTick 加 1。默认在 SysTick 中断里经 HAL_SYSTICK_IRQHandler 被调用；若改用 TIM 等其他定时器做时基，需要在自己的周期中断里调用它。",
+      "params": [],
+      "ex": "void SysTick_Handler(void)\n{\n  HAL_IncTick();  // 每 1ms 调一次\n}",
+      "tip": "自己重写 SysTick_Handler 时忘了调它，HAL_Delay 和所有 HAL 超时机制会全部卡死，这是新手高频坑。",
+      "rel": ["HAL_GetTick", "HAL_SYSTICK_IRQHandler"]
+    },
+    {
+      "name": "HAL_SuspendTick",
+      "sig": "void HAL_SuspendTick(void)",
+      "cat": "时基",
+      "desc": "挂起 SysTick 中断，uwTick 停止递增。主要用于进入 SLEEP 低功耗模式前，防止 1ms 一次的 Tick 中断把 CPU 频繁唤醒。",
+      "params": [],
+      "ex": "HAL_SuspendTick();   // 睡前停掉 Tick\n__WFI();             // 睡眠等待唤醒\nHAL_ResumeTick();    // 唤醒后立刻恢复",
+      "tip": "挂起期间 HAL_Delay 不返回、所有依赖 uwTick 的超时失效，唤醒后第一时间调用 HAL_ResumeTick。",
+      "rel": ["HAL_ResumeTick", "HAL_Delay"]
+    },
+    {
+      "name": "HAL_ResumeTick",
+      "sig": "void HAL_ResumeTick(void)",
+      "cat": "时基",
+      "desc": "恢复被 HAL_SuspendTick 挂起的 SysTick 中断，毫秒计数继续递增。退出低功耗睡眠后调用，与 HAL_SuspendTick 成对使用。",
+      "params": [],
+      "ex": "HAL_SuspendTick();\n__WFI();            // 被外部中断唤醒\nHAL_ResumeTick();   // 恢复 1ms 时基",
+      "tip": "挂起期间流逝的时间不会补记到 uwTick，需要掉电/睡眠期精确计时请改用 RTC。",
+      "rel": ["HAL_SuspendTick", "HAL_GetTick"]
+    },
+    {
+      "name": "HAL_GetUIDw0",
+      "sig": "uint32_t HAL_GetUIDw0(void)",
+      "cat": "芯片信息",
+      "desc": "读取芯片 96 位唯一 ID 的第一个字（寄存器地址 0x1FFFF7E8）。与 HAL_GetUIDw1、HAL_GetUIDw2 组合得到全球唯一的芯片序列号，常用于设备绑定、授权加密。",
+      "params": [],
+      "ret": "唯一 ID 的第 0 个 32 位字",
+      "ex": "uint32_t id[3];\nid[0] = HAL_GetUIDw0();\nid[1] = HAL_GetUIDw1();\nid[2] = HAL_GetUIDw2();  // 共 96 位唯一 ID",
+      "tip": "UID 起始地址固定为 0x1FFFF7E8，别和 0x1FFFF7E0 的 Flash 容量寄存器搞混；每颗芯片都不同，可直接当序列号用。",
+      "rel": ["HAL_GetTick"]
+    }
+  ]
+}

@@ -1,0 +1,380 @@
+{
+  "module": "TIM",
+  "title": "TIM 定时器",
+  "intro": "STM32F1 的定时器家族：时基定时、PWM 输出、输出比较、输入捕获与编码器接口，是呼吸灯、电机控制、测频测速的核心外设。",
+  "entries": [
+    {
+      "name": "HAL_TIM_Base_Init",
+      "sig": "HAL_StatusTypeDef HAL_TIM_Base_Init(TIM_HandleTypeDef *htim)",
+      "cat": "基础定时",
+      "desc": "按句柄 Init 字段（Prescaler/Period/CounterMode 等）初始化定时器时基单元，并回调 HAL_TIM_Base_MspInit 开启时钟、配置 NVIC。是定时器一切功能（含 PWM、输入捕获）的第一步。",
+      "params": [["htim", "定时器句柄指针，如 &htim3"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY",
+      "ex": "htim3.Instance = TIM3;\nhtim3.Init.Prescaler = 7199;   // 72MHz/7200 = 10kHz 计数\nhtim3.Init.Period = 9999;      // 10kHz/10000 = 1Hz，1 秒中断一次\nhtim3.Init.CounterMode = TIM_COUNTERMODE_UP;\nHAL_TIM_Base_Init(&htim3);",
+      "tip": "APB1 标称 36MHz，但只要 APB1 分频系数不为 1，其上的定时器时钟会自动 ×2，所以 F103 上 TIM2~TIM7 实际都是 72MHz；PSC、ARR 寄存器填的是分频数/计数值减 1。",
+      "rel": ["HAL_TIM_Base_DeInit", "HAL_TIM_Base_Start_IT"]
+    },
+    {
+      "name": "HAL_TIM_Base_Start",
+      "sig": "HAL_StatusTypeDef HAL_TIM_Base_Start(TIM_HandleTypeDef *htim)",
+      "cat": "基础定时",
+      "desc": "轮询方式启动时基：仅置位 CEN 让计数器跑起来，不开启任何中断。配合查询更新标志或读计数器使用；要定时中断请改用 HAL_TIM_Base_Start_IT。",
+      "params": [["htim", "定时器句柄指针，如 &htim3"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY",
+      "ex": "HAL_TIM_Base_Start(&htim3);   // 计数器开跑\nwhile (__HAL_TIM_GET_FLAG(&htim3, TIM_FLAG_UPDATE) == RESET) { }\n__HAL_TIM_CLEAR_FLAG(&htim3, TIM_FLAG_UPDATE);  // 清溢出标志",
+      "tip": "它立即返回、不会阻塞等待，\"到点\"是靠硬件翻标志位实现的；轮询标志后必须手动清标志，否则下次判断永远为真。",
+      "rel": ["HAL_TIM_Base_Stop", "HAL_TIM_Base_Start_IT", "__HAL_TIM_GET_COUNTER"]
+    },
+    {
+      "name": "HAL_TIM_Base_Start_IT",
+      "sig": "HAL_StatusTypeDef HAL_TIM_Base_Start_IT(TIM_HandleTypeDef *htim)",
+      "cat": "基础定时",
+      "desc": "启动时基并使能更新中断：每计满一个周期（CNT 溢出 ARR）触发一次 TIMx 中断，HAL 自动回调 HAL_TIM_PeriodElapsedCallback。做周期任务（1ms 心跳、定时采样）的标准用法。",
+      "params": [["htim", "定时器句柄指针，如 &htim3"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY",
+      "ex": "HAL_TIM_Base_Start_IT(&htim3);   // 启动并开更新中断\n\n// stm32f1xx_it.c 中还需要：\nvoid TIM3_IRQHandler(void) { HAL_TIM_IRQHandler(&htim3); }",
+      "tip": "前提是 NVIC 已使能 TIM3_IRQn（CubeMX 勾选 TIM3 global interrupt 即可）；启动后可能\"秒进\"第一次中断——初始化残留的标志没清，必要时先 __HAL_TIM_CLEAR_FLAG。",
+      "rel": ["HAL_TIM_Base_Stop_IT", "HAL_TIM_PeriodElapsedCallback", "HAL_TIM_IRQHandler"]
+    },
+    {
+      "name": "HAL_TIM_Base_Stop_IT",
+      "sig": "HAL_StatusTypeDef HAL_TIM_Base_Stop_IT(TIM_HandleTypeDef *htim)",
+      "cat": "基础定时",
+      "desc": "关闭更新中断并停止计数器，与 HAL_TIM_Base_Start_IT 配对使用。",
+      "params": [["htim", "定时器句柄指针，如 &htim3"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY",
+      "ex": "HAL_TIM_Base_Stop_IT(&htim3);   // 停止 1 秒定时中断",
+      "tip": "停止后 CNT 保持当前值不清零；想下次从头计起，重新 Start 前执行 __HAL_TIM_SET_COUNTER(&htim3, 0)。",
+      "rel": ["HAL_TIM_Base_Start_IT"]
+    },
+    {
+      "name": "HAL_TIM_PWM_Init",
+      "sig": "HAL_StatusTypeDef HAL_TIM_PWM_Init(TIM_HandleTypeDef *htim)",
+      "cat": "PWM 输出",
+      "desc": "初始化定时器 PWM 模式的时基部分（分频、周期、计数模式），并回调 HAL_TIM_PWM_MspInit 开时钟、配 GPIO 复用推挽。之后还要 ConfigChannel 配通道、Start 启动，引脚才有波形。",
+      "params": [["htim", "定时器句柄指针，如 &htim3"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY",
+      "ex": "htim3.Instance = TIM3;\nhtim3.Init.Prescaler = 71;     // 72MHz/72 = 1MHz\nhtim3.Init.Period = 999;       // 1MHz/1000 = 1kHz PWM\nhtim3.Init.CounterMode = TIM_COUNTERMODE_UP;\nHAL_TIM_PWM_Init(&htim3);",
+      "tip": "PWM 频率 = 定时器时钟 / ((PSC+1) × (ARR+1))；占空比分辨率由 ARR 决定，ARR=999 时每级 0.1%。频率越高分辨率越低，二者不可兼得。",
+      "rel": ["HAL_TIM_PWM_ConfigChannel", "HAL_TIM_PWM_Start", "HAL_TIM_PWM_DeInit"]
+    },
+    {
+      "name": "HAL_TIM_PWM_ConfigChannel",
+      "sig": "HAL_StatusTypeDef HAL_TIM_PWM_ConfigChannel(TIM_HandleTypeDef *htim, const TIM_OC_InitTypeDef *sConfig, uint32_t Channel)",
+      "cat": "PWM 输出",
+      "desc": "配置一路 PWM 通道：PWM1/PWM2 模式、初始比较值 Pulse（即初始占空比）、输出极性。在 PWM_Init 之后、Start 之前调用，每个用到的通道调一次。",
+      "params": [["htim", "定时器句柄指针，如 &htim3"], ["sConfig", "TIM_OC_InitTypeDef 通道配置结构体"], ["Channel", "TIM_CHANNEL_1 ~ TIM_CHANNEL_4"]],
+      "ret": "HAL_OK / HAL_ERROR",
+      "ex": "TIM_OC_InitTypeDef sConfig = {0};\nsConfig.OCMode = TIM_OCMODE_PWM1;\nsConfig.Pulse = 0;                        // 初始占空比 0\nsConfig.OCPolarity = TIM_OCPOLARITY_HIGH;\nHAL_TIM_PWM_ConfigChannel(&htim3, &sConfig, TIM_CHANNEL_1);  // PA6",
+      "tip": "占空比 = Pulse/(ARR+1)，ARR=999 时 Pulse 写 500 即 50%；TIM3 通道默认引脚为 CH1=PA6、CH2=PA7、CH3=PB0、CH4=PB1。",
+      "rel": ["HAL_TIM_PWM_Init", "HAL_TIM_PWM_Start", "__HAL_TIM_SET_COMPARE"]
+    },
+    {
+      "name": "HAL_TIM_PWM_Start",
+      "sig": "HAL_StatusTypeDef HAL_TIM_PWM_Start(TIM_HandleTypeDef *htim, uint32_t Channel)",
+      "cat": "PWM 输出",
+      "desc": "启动指定通道的 PWM 输出。配置好 TIM 时基和 PWM 通道后调用，引脚立即开始输出方波。",
+      "params": [["htim", "定时器句柄指针，如 &htim3"], ["Channel", "TIM_CHANNEL_1 ~ TIM_CHANNEL_4"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY",
+      "ex": "HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_1);  // PA6 开始输出 PWM",
+      "tip": "停止用 HAL_TIM_PWM_Stop；改占空比用 __HAL_TIM_SET_COMPARE，不用重启。",
+      "rel": ["HAL_TIM_PWM_Stop", "__HAL_TIM_SET_COMPARE", "HAL_TIM_PWM_Start_IT"]
+    },
+    {
+      "name": "HAL_TIM_PWM_Stop",
+      "sig": "HAL_StatusTypeDef HAL_TIM_PWM_Stop(TIM_HandleTypeDef *htim, uint32_t Channel)",
+      "cat": "PWM 输出",
+      "desc": "停止指定通道的 PWM 输出：关闭通道输出使能，引脚回到空闲电平；当所有通道都停止后计数器也随之停转。与 HAL_TIM_PWM_Start 配对。",
+      "params": [["htim", "定时器句柄指针，如 &htim3"], ["Channel", "TIM_CHANNEL_1 ~ TIM_CHANNEL_4"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY",
+      "ex": "HAL_TIM_PWM_Stop(&htim3, TIM_CHANNEL_1);   // PA6 停止输出",
+      "tip": "只想把占空比临时变 0，用 __HAL_TIM_SET_COMPARE 写 0 比 Stop/Start 更平滑，可避免引脚电平突变。",
+      "rel": ["HAL_TIM_PWM_Start", "__HAL_TIM_SET_COMPARE"]
+    },
+    {
+      "name": "HAL_TIM_PWM_Start_IT",
+      "sig": "HAL_StatusTypeDef HAL_TIM_PWM_Start_IT(TIM_HandleTypeDef *htim, uint32_t Channel)",
+      "cat": "PWM 输出",
+      "desc": "启动 PWM 并使能该通道的比较中断：每当 CNT 计到 CCR（脉冲有效电平结束）就触发中断，HAL 回调 HAL_TIM_PWM_PulseFinishedCallback。适合按 PWM 节拍更新占空比，如呼吸灯。",
+      "params": [["htim", "定时器句柄指针，如 &htim3"], ["Channel", "TIM_CHANNEL_1 ~ TIM_CHANNEL_4"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY",
+      "ex": "HAL_TIM_PWM_Start_IT(&htim3, TIM_CHANNEL_1);\n// 每个 PWM 周期进一次 HAL_TIM_PWM_PulseFinishedCallback",
+      "tip": "中断频率 = PWM 频率：1kHz 的 PWM 每秒进 1000 次中断，回调里别放重活，否则拖累主循环。",
+      "rel": ["HAL_TIM_PWM_PulseFinishedCallback", "HAL_TIM_PWM_Stop_IT", "HAL_TIM_PWM_Start_DMA"]
+    },
+    {
+      "name": "HAL_TIM_PWM_Start_DMA",
+      "sig": "HAL_StatusTypeDef HAL_TIM_PWM_Start_DMA(TIM_HandleTypeDef *htim, uint32_t Channel, const uint32_t *pData, uint16_t Length)",
+      "cat": "PWM 输出",
+      "desc": "启动 PWM 并用 DMA 把内存数据逐个自动写入 CCR：每个更新事件搬一个值，搬完 Length 个自动停止。不用 CPU 即可输出任意占空比序列，是驱动 WS2812、输出精确个数脉冲的经典方案。",
+      "params": [["htim", "定时器句柄指针，如 &htim3"], ["Channel", "TIM_CHANNEL_1 ~ TIM_CHANNEL_4"], ["pData", "CCR 值数组（占空比序列）"], ["Length", "数组长度"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY",
+      "ex": "uint32_t duty[5] = {200, 400, 600, 800, 999};   // 5 个周期的占空比\nHAL_TIM_PWM_Start_DMA(&htim3, TIM_CHANNEL_1, duty, 5);",
+      "tip": "数组元素是 CCR 计数值不是百分比，且不能超过 ARR；DMA 需先在 CubeMX 配好并与句柄链接（TIM3_CH1 对应 DMA1_Channel6）。",
+      "rel": ["HAL_TIM_PWM_Stop_DMA", "HAL_TIM_PWM_PulseFinishedCallback"]
+    },
+    {
+      "name": "HAL_TIM_OC_Init",
+      "sig": "HAL_StatusTypeDef HAL_TIM_OC_Init(TIM_HandleTypeDef *htim)",
+      "cat": "输出比较",
+      "desc": "初始化定时器为输出比较模式：CNT 计到 CCR 时按配置翻转/置位引脚或仅触发事件。之后用 HAL_TIM_OC_ConfigChannel 配通道。常用于硬件精确定时触发、生成变频方波。",
+      "params": [["htim", "定时器句柄指针，如 &htim3"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY",
+      "ex": "htim3.Instance = TIM3;\nhtim3.Init.Prescaler = 71;      // 1MHz 计数，1µs 分辨率\nhtim3.Init.Period = 65535;\nHAL_TIM_OC_Init(&htim3);",
+      "tip": "输出比较和 PWM 共用同一套通道/寄存器（TIM_OC_InitTypeDef），区别只在 OCMode：PWM 是周期性方波，输出比较是\"到点做一次动作\"。",
+      "rel": ["HAL_TIM_OC_ConfigChannel", "HAL_TIM_OC_Start_IT"]
+    },
+    {
+      "name": "HAL_TIM_OC_ConfigChannel",
+      "sig": "HAL_StatusTypeDef HAL_TIM_OC_ConfigChannel(TIM_HandleTypeDef *htim, const TIM_OC_InitTypeDef *sConfig, uint32_t Channel)",
+      "cat": "输出比较",
+      "desc": "配置输出比较通道：比较模式（TIM_OCMODE_TOGGLE 翻转、TIM_OCMODE_ACTIVE 置有效等）、比较初值 Pulse、输出极性。",
+      "params": [["htim", "定时器句柄指针，如 &htim3"], ["sConfig", "TIM_OC_InitTypeDef 通道配置结构体"], ["Channel", "TIM_CHANNEL_1 ~ TIM_CHANNEL_4"]],
+      "ret": "HAL_OK / HAL_ERROR",
+      "ex": "TIM_OC_InitTypeDef sConfig = {0};\nsConfig.OCMode = TIM_OCMODE_TOGGLE;   // 匹配时翻转引脚\nsConfig.Pulse = 499;                   // 首次匹配点\nHAL_TIM_OC_ConfigChannel(&htim3, &sConfig, TIM_CHANNEL_1);",
+      "tip": "翻转模式配合中断可输出变频方波：每次在回调里给 CCR 累加固定步进，输出频率 = 计数时钟 / (2 × 步进)。",
+      "rel": ["HAL_TIM_OC_Init", "HAL_TIM_OC_Start_IT"]
+    },
+    {
+      "name": "HAL_TIM_OC_Start_IT",
+      "sig": "HAL_StatusTypeDef HAL_TIM_OC_Start_IT(TIM_HandleTypeDef *htim, uint32_t Channel)",
+      "cat": "输出比较",
+      "desc": "启动输出比较通道并开启比较中断：CNT 计到 CCR 时触发中断，HAL 回调 HAL_TIM_OC_DelayElapsedCallback。实现\"到点提醒我\"的 µs 级硬件定时事件。",
+      "params": [["htim", "定时器句柄指针，如 &htim3"], ["Channel", "TIM_CHANNEL_1 ~ TIM_CHANNEL_4"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY",
+      "ex": "HAL_TIM_OC_Start_IT(&htim3, TIM_CHANNEL_1);\n\nvoid HAL_TIM_OC_DelayElapsedCallback(TIM_HandleTypeDef *htim)\n{\n  __HAL_TIM_SET_COMPARE(htim, TIM_CHANNEL_1,\n      __HAL_TIM_GET_COMPARE(htim, TIM_CHANNEL_1) + 1000);  // 1ms 后再次触发\n}",
+      "tip": "想周期性触发，必须在回调里把 CCR 加上间隔值（16 位无符号加法自然回绕，不用手动处理溢出）；只 Start 一次不更新 CCR，就只触发一次。",
+      "rel": ["HAL_TIM_OC_DelayElapsedCallback", "HAL_TIM_OC_Stop_IT"]
+    },
+    {
+      "name": "HAL_TIM_IC_Init",
+      "sig": "HAL_StatusTypeDef HAL_TIM_IC_Init(TIM_HandleTypeDef *htim)",
+      "cat": "输入捕获",
+      "desc": "初始化定时器为输入捕获模式：外部信号边沿到来时，硬件自动把当前 CNT 锁存进 CCR。是测量频率、脉宽、占空比的基础，之后用 HAL_TIM_IC_ConfigChannel 配通道。",
+      "params": [["htim", "定时器句柄指针，如 &htim3"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY",
+      "ex": "htim3.Instance = TIM3;\nhtim3.Init.Prescaler = 71;      // 1MHz，捕获分辨率 1µs\nhtim3.Init.Period = 65535;      // 满量程计数\nHAL_TIM_IC_Init(&htim3);",
+      "tip": "测频率时 PSC 让计数时钟取 1MHz 最划算：两次捕获值之差直接就是以 µs 为单位的周期；信号周期超过 65ms 要另算溢出次数。",
+      "rel": ["HAL_TIM_IC_ConfigChannel", "HAL_TIM_IC_Start_IT"]
+    },
+    {
+      "name": "HAL_TIM_IC_ConfigChannel",
+      "sig": "HAL_StatusTypeDef HAL_TIM_IC_ConfigChannel(TIM_HandleTypeDef *htim, const TIM_IC_InitTypeDef *sConfig, uint32_t Channel)",
+      "cat": "输入捕获",
+      "desc": "配置输入捕获通道：捕获边沿（上升/下降/双边沿）、输入映射（直连 DIRECTTI/交叉 INDIRECTTI）、捕获分频和输入滤波。",
+      "params": [["htim", "定时器句柄指针，如 &htim3"], ["sConfig", "TIM_IC_InitTypeDef 捕获配置结构体"], ["Channel", "TIM_CHANNEL_1 ~ TIM_CHANNEL_4"]],
+      "ret": "HAL_OK / HAL_ERROR",
+      "ex": "TIM_IC_InitTypeDef sConfig = {0};\nsConfig.ICPolarity = TIM_INPUTCHANNELPOLARITY_RISING;\nsConfig.ICSelection = TIM_ICSELECTION_DIRECTTI;\nsConfig.ICPrescaler = TIM_ICPSC_DIV1;\nsConfig.ICFilter = 4;                   // 滤除毛刺\nHAL_TIM_IC_ConfigChannel(&htim3, &sConfig, TIM_CHANNEL_1);",
+      "tip": "一路信号同时测频率+占空比用 PWMI 接法：信号接 CH1 引脚，CH1 配 RISING+DIRECTTI、CH2 配 FALLING+INDIRECTTI，则 CCR1=周期、CCR2=高电平时间。",
+      "rel": ["HAL_TIM_IC_Init", "HAL_TIM_IC_Start_IT"]
+    },
+    {
+      "name": "HAL_TIM_IC_Start_IT",
+      "sig": "HAL_StatusTypeDef HAL_TIM_IC_Start_IT(TIM_HandleTypeDef *htim, uint32_t Channel)",
+      "cat": "输入捕获",
+      "desc": "启动输入捕获并开启捕获中断：信号边沿一到，CCR 锁存计数并触发中断，HAL 回调 HAL_TIM_IC_CaptureCallback，在回调里读捕获值做计算。",
+      "params": [["htim", "定时器句柄指针，如 &htim3"], ["Channel", "TIM_CHANNEL_1 ~ TIM_CHANNEL_4"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY",
+      "ex": "HAL_TIM_IC_Start_IT(&htim3, TIM_CHANNEL_1);   // PA6 输入待测信号",
+      "tip": "测频率思路：连续两次上升沿捕获值相减得周期（µs），f = 1000000/差值；减法务必用无符号类型，CNT 回绕时差值依然正确。",
+      "rel": ["HAL_TIM_IC_CaptureCallback", "HAL_TIM_ReadCapturedValue", "HAL_TIM_IC_Stop_IT"]
+    },
+    {
+      "name": "HAL_TIM_ReadCapturedValue",
+      "sig": "uint32_t HAL_TIM_ReadCapturedValue(const TIM_HandleTypeDef *htim, uint32_t Channel)",
+      "cat": "输入捕获",
+      "desc": "读取指定通道最近一次捕获到的 CCR 值，即边沿到来瞬间的计数值。通常在 HAL_TIM_IC_CaptureCallback 里调用。",
+      "params": [["htim", "定时器句柄指针，如 &htim3"], ["Channel", "TIM_CHANNEL_1 ~ TIM_CHANNEL_4"]],
+      "ret": "捕获值（F1 定时器为 16 位，范围 0~65535）",
+      "ex": "void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)\n{\n  uint32_t cap = HAL_TIM_ReadCapturedValue(htim, TIM_CHANNEL_1);\n  period = cap - last;   // 无符号减法，自动处理回绕\n  last = cap;\n}",
+      "tip": "返回类型虽是 uint32_t，但 F1 的 CCR 只有 16 位，高 16 位恒为 0；它与 __HAL_TIM_GET_COMPARE 读的是同一个寄存器，只是语义更明确。",
+      "rel": ["HAL_TIM_IC_Start_IT", "HAL_TIM_IC_CaptureCallback"]
+    },
+    {
+      "name": "HAL_TIM_Encoder_Init",
+      "sig": "HAL_StatusTypeDef HAL_TIM_Encoder_Init(TIM_HandleTypeDef *htim, const TIM_Encoder_InitTypeDef *sConfig)",
+      "cat": "编码器",
+      "desc": "把定时器初始化为编码器接口模式：CH1/CH2 接正交编码器 A/B 相，硬件自动判断方向并增减计数，全程不用 CPU 干预。ARR 决定计数范围（通常设 65535 满量程）。",
+      "params": [["htim", "定时器句柄指针，如 &htim3"], ["sConfig", "TIM_Encoder_InitTypeDef 编码器配置结构体"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY",
+      "ex": "TIM_Encoder_InitTypeDef sConfig = {0};\nsConfig.EncoderMode = TIM_ENCODERMODE_TI12;   // 双沿计数，4 倍频\nsConfig.IC1Polarity = TIM_ICPOLARITY_RISING;\nsConfig.IC1Selection = TIM_ICSELECTION_DIRECTTI;\nsConfig.IC1Prescaler = TIM_ICPSC_DIV1;\nsConfig.IC1Filter = 6;\nsConfig.IC2Polarity = TIM_ICPOLARITY_RISING;\nsConfig.IC2Selection = TIM_ICSELECTION_DIRECTTI;\nsConfig.IC2Prescaler = TIM_ICPSC_DIV1;\nsConfig.IC2Filter = 6;\nhtim3.Init.Period = 65535;\nHAL_TIM_Encoder_Init(&htim3, &sConfig);",
+      "tip": "F1 只有 TIM1~TIM5 支持编码器模式且只能用 CH1/CH2；TIM3 编码器引脚为 PA6/PA7（部分重映射后 PB4/PB5）。",
+      "rel": ["HAL_TIM_Encoder_Start", "__HAL_TIM_GET_COUNTER"]
+    },
+    {
+      "name": "HAL_TIM_Encoder_Start",
+      "sig": "HAL_StatusTypeDef HAL_TIM_Encoder_Start(TIM_HandleTypeDef *htim, uint32_t Channel)",
+      "cat": "编码器",
+      "desc": "启动编码器接口：开始按 A/B 相边沿自动加减计数。之后随时用 __HAL_TIM_GET_COUNTER 读位置，定时读取差值即得转速。",
+      "params": [["htim", "定时器句柄指针，如 &htim3"], ["Channel", "一般传 TIM_CHANNEL_ALL 同时开两路"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY",
+      "ex": "HAL_TIM_Encoder_Start(&htim3, TIM_CHANNEL_ALL);\n\n// 主循环中读位置：\nint16_t pos = (int16_t)__HAL_TIM_GET_COUNTER(&htim3);",
+      "tip": "读位置时强转 int16_t，正转溢出、反转借位自然变成正负数；测速用\"固定间隔（如 10ms）读数之差\"，比数脉冲中断省 CPU。",
+      "rel": ["HAL_TIM_Encoder_Init", "HAL_TIM_Encoder_Stop", "__HAL_TIM_GET_COUNTER"]
+    },
+    {
+      "name": "HAL_TIM_OnePulse_Init",
+      "sig": "HAL_StatusTypeDef HAL_TIM_OnePulse_Init(TIM_HandleTypeDef *htim, uint32_t OnePulseMode)",
+      "cat": "单脉冲",
+      "desc": "初始化单脉冲模式（OPM）：收到触发后只输出一个宽度精确的脉冲，随后计数器自动停止。适合\"触发后延时发出固定宽度脉冲\"的场合，如 HC-SR04 超声波触发、精确点火时序。",
+      "params": [["htim", "定时器句柄指针，如 &htim3"], ["OnePulseMode", "TIM_OPMODE_SINGLE 单次 / TIM_OPMODE_REPETITIVE 重复"]],
+      "ret": "HAL_OK / HAL_ERROR / HAL_BUSY",
+      "ex": "HAL_TIM_OnePulse_Init(&htim3, TIM_OPMODE_SINGLE);\n// 再用 HAL_TIM_OnePulse_ConfigChannel 一次配好输出+触发输入通道",
+      "tip": "PWM 单脉冲模式下：CCR 决定触发到脉冲开始的延时，ARR-CCR 决定脉冲宽度；选 SINGLE 后每触发一次只出一个脉冲，想再来一次需重新 Start。",
+      "rel": ["HAL_TIM_OnePulse_Start", "HAL_TIM_OnePulse_Stop", "HAL_TIM_OnePulse_ConfigChannel"]
+    },
+    {
+      "name": "HAL_TIM_IRQHandler",
+      "sig": "void HAL_TIM_IRQHandler(TIM_HandleTypeDef *htim)",
+      "cat": "中断与回调",
+      "desc": "TIM 中断总入口：在 TIMx_IRQHandler 里调用。它逐个检查事件标志（更新、捕获/比较、触发），清标志后分发到对应的 HAL 回调函数。",
+      "params": [["htim", "定时器句柄指针，如 &htim3"]],
+      "ex": "// stm32f1xx_it.c\nvoid TIM3_IRQHandler(void)\n{\n  HAL_TIM_IRQHandler(&htim3);   // 分发到各回调\n}",
+      "tip": "TIM2~TIM7 的所有事件共用各自这一个中断向量（TIM1 分得更细：UP/CH/CC 等分开）；忘了在向量里调用它，所有回调都不会执行。",
+      "rel": ["HAL_TIM_PeriodElapsedCallback", "HAL_TIM_IC_CaptureCallback"]
+    },
+    {
+      "name": "HAL_TIM_PeriodElapsedCallback",
+      "sig": "void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)",
+      "cat": "中断与回调",
+      "desc": "更新事件（计数器溢出、周期到）回调，库中是弱（weak）空函数，用户重写。HAL_TIM_Base_Start_IT 启动后每个定时周期调用一次。",
+      "params": [["htim", "触发回调的定时器句柄"]],
+      "ex": "void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)\n{\n  if (htim->Instance == TIM3) {\n    HAL_GPIO_TogglePin(GPIOC, GPIO_PIN_13);  // 板载 LED 每秒翻转\n  }\n}",
+      "tip": "多个定时器共用这个回调，务必先判断 htim->Instance；它运行在中断上下文，要短，不能调用 HAL_Delay。",
+      "rel": ["HAL_TIM_Base_Start_IT", "HAL_TIM_IRQHandler"]
+    },
+    {
+      "name": "HAL_TIM_PWM_PulseFinishedCallback",
+      "sig": "void HAL_TIM_PWM_PulseFinishedCallback(TIM_HandleTypeDef *htim)",
+      "cat": "中断与回调",
+      "desc": "PWM 脉冲结束（CNT 计到 CCR）回调。由 HAL_TIM_PWM_Start_IT 或 DMA 传输完成/过半时触发，可在里面更新占空比做呼吸灯。",
+      "params": [["htim", "触发回调的定时器句柄，用 htim->Channel 判断通道"]],
+      "ex": "void HAL_TIM_PWM_PulseFinishedCallback(TIM_HandleTypeDef *htim)\n{\n  duty += step;   // 呼吸灯：每个周期调一次占空比\n  if (duty > 999 || duty == 0) step = -step;\n  __HAL_TIM_SET_COMPARE(htim, TIM_CHANNEL_1, duty);\n}",
+      "tip": "多通道同时 Start_IT 时靠 htim->Channel（HAL_TIM_ACTIVE_CHANNEL_x）区分是哪一路；中断频率等于 PWM 频率，回调务必短。",
+      "rel": ["HAL_TIM_PWM_Start_IT", "HAL_TIM_PWM_Start_DMA"]
+    },
+    {
+      "name": "HAL_TIM_IC_CaptureCallback",
+      "sig": "void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)",
+      "cat": "中断与回调",
+      "desc": "输入捕获回调：捕获到指定边沿时由 HAL_TIM_IRQHandler 调用。在里面用 HAL_TIM_ReadCapturedValue 取捕获值，进而算频率、脉宽、占空比。",
+      "params": [["htim", "触发回调的定时器句柄，用 htim->Channel 判断通道"]],
+      "ex": "void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)\n{\n  uint32_t cap = HAL_TIM_ReadCapturedValue(htim, TIM_CHANNEL_1);\n  freq = 1000000U / (cap - last);  // 1MHz 计数下直接得 Hz\n  last = cap;\n}",
+      "tip": "信号太快处理不来时会发生过捕获（标志 TIM_FLAG_CC1OF 置位），说明两次捕获间漏了边沿，应提高中断优先级或降低信号频率再测。",
+      "rel": ["HAL_TIM_IC_Start_IT", "HAL_TIM_ReadCapturedValue"]
+    },
+    {
+      "name": "HAL_TIM_OC_DelayElapsedCallback",
+      "sig": "void HAL_TIM_OC_DelayElapsedCallback(TIM_HandleTypeDef *htim)",
+      "cat": "中断与回调",
+      "desc": "输出比较\"延时到\"回调：CNT 匹配 CCR 时触发。在 HAL_TIM_OC_Start_IT 后使用，典型做法是在回调里给 CCR 累加下一间隔，排出任意节拍的硬件定时事件序列。",
+      "params": [["htim", "触发回调的定时器句柄"]],
+      "ex": "void HAL_TIM_OC_DelayElapsedCallback(TIM_HandleTypeDef *htim)\n{\n  __HAL_TIM_SET_COMPARE(htim, TIM_CHANNEL_1,\n      __HAL_TIM_GET_COMPARE(htim, TIM_CHANNEL_1) + 1000);  // 1ms 后再触发\n}",
+      "tip": "CCR 是 16 位，用无符号加法回绕是特性不是错误；间隔大于 65535 个计数时要拆成多段或降低计数频率。",
+      "rel": ["HAL_TIM_OC_Start_IT"]
+    },
+    {
+      "name": "HAL_TIM_ErrorCallback",
+      "sig": "void HAL_TIM_ErrorCallback(TIM_HandleTypeDef *htim)",
+      "cat": "中断与回调",
+      "desc": "TIM 错误回调：DMA 传输错误等异常时由 HAL 层调用。轮询/普通中断模式很少触发，使用 DMA 方式（PWM、捕获）时建议重写它打印日志或点灯，方便排查。",
+      "params": [["htim", "出错的定时器句柄"]],
+      "ex": "void HAL_TIM_ErrorCallback(TIM_HandleTypeDef *htim)\n{\n  Error_Handler();   // DMA 出错，进死循环闪灯\n}",
+      "tip": "它是弱空函数，不重写错误就被静默吞掉；DMA 版 PWM/捕获[没反应]时，先在这里打断点看是不是 DMA 配置错了。",
+      "rel": ["HAL_TIM_PWM_Start_DMA", "HAL_TIM_IRQHandler"]
+    },
+    {
+      "name": "HAL_TIM_PWM_GetState",
+      "sig": "HAL_TIM_StateTypeDef HAL_TIM_PWM_GetState(const TIM_HandleTypeDef *htim)",
+      "cat": "状态查询",
+      "desc": "查询定时器 PWM 功能的 HAL 状态机状态。调试 Start 返回 HAL_BUSY、流程卡住时先看它。同族还有 Base/OC/IC/Encoder/OnePulse 的 GetState，读的都是句柄里同一个 State 字段。",
+      "params": [["htim", "定时器句柄指针，如 &htim3"]],
+      "ret": "HAL_TIM_STATE_RESET / READY / BUSY / TIMEOUT / ERROR",
+      "ex": "if (HAL_TIM_PWM_GetState(&htim3) == HAL_TIM_STATE_READY) {\n  HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_1);\n}",
+      "tip": "它反映的是整个定时器而非单个通道；想知道某一路通道忙不忙要用 HAL_TIM_GetChannelState。状态卡在 BUSY 多半是上一次 DMA 没正常收尾。",
+      "rel": ["HAL_TIM_Base_GetState", "HAL_TIM_OC_GetState", "HAL_TIM_IC_GetState", "HAL_TIM_GetChannelState"]
+    },
+    {
+      "name": "__HAL_TIM_ENABLE",
+      "sig": "__HAL_TIM_ENABLE(&htim3)",
+      "cat": "常用宏",
+      "desc": "置位 CR1 的 CEN 位，让计数器开始计数。Start 系列函数内部最终靠它干活；绕过 HAL 直接驱动时基时可手动调用。",
+      "params": [["__HANDLE__", "定时器句柄指针，如 &htim3"]],
+      "ex": "__HAL_TIM_ENABLE(&htim3);   // 计数器立即开跑",
+      "tip": "纯寄存器操作，不更新 HAL 状态机也不开中断；与 Start 函数混用时注意状态可能不一致，停止用 __HAL_TIM_DISABLE。",
+      "rel": ["__HAL_TIM_DISABLE", "HAL_TIM_Base_Start"]
+    },
+    {
+      "name": "__HAL_TIM_DISABLE",
+      "sig": "__HAL_TIM_DISABLE(&htim3)",
+      "cat": "常用宏",
+      "desc": "清除 CEN 位停止计数器。注意它内部会先检查所有通道输出（CCxE/CCxNE）都已关闭才真正清 CEN——还有通道在输出时调用会\"关不掉\"。",
+      "params": [["__HANDLE__", "定时器句柄指针，如 &htim3"]],
+      "ex": "__HAL_TIM_DISABLE(&htim3);   // 停计数器（需通道已停）",
+      "tip": "HAL_TIM_PWM_Start 后直接调它往往无效：通道使能位 CCxE 还在。正确顺序是先 HAL_TIM_PWM_Stop 关通道，它才清得动 CEN。",
+      "rel": ["__HAL_TIM_ENABLE", "HAL_TIM_PWM_Stop"]
+    },
+    {
+      "name": "__HAL_TIM_ENABLE_IT",
+      "sig": "__HAL_TIM_ENABLE_IT(&htim3, TIM_IT_UPDATE)",
+      "cat": "常用宏",
+      "desc": "使能指定 TIM 中断源：更新 TIM_IT_UPDATE、捕获/比较 TIM_IT_CC1~CC4、触发 TIM_IT_TRIGGER。只是打开外设 DIER 寄存器的开关，NVIC 侧仍需单独使能。",
+      "params": [["__HANDLE__", "定时器句柄指针，如 &htim3"], ["__INTERRUPT__", "中断源，如 TIM_IT_UPDATE、TIM_IT_CC1"]],
+      "ex": "__HAL_TIM_ENABLE_IT(&htim3, TIM_IT_UPDATE);  // 开更新中断源",
+      "tip": "中断生效要三层齐全：本宏开外设中断源、HAL_NVIC_EnableIRQ 开内核通道、中断向量里调 HAL_TIM_IRQHandler 分发，缺一回调就不来。",
+      "rel": ["__HAL_TIM_DISABLE_IT", "__HAL_TIM_CLEAR_FLAG", "HAL_TIM_IRQHandler"]
+    },
+    {
+      "name": "__HAL_TIM_CLEAR_FLAG",
+      "sig": "__HAL_TIM_CLEAR_FLAG(&htim3, TIM_FLAG_UPDATE)",
+      "cat": "常用宏",
+      "desc": "清除状态寄存器 SR 中的事件标志（更新 TIM_FLAG_UPDATE、捕获/比较 TIM_FLAG_CC1~CC4 等）。手动查询标志或开中断前清残留标志时使用。",
+      "params": [["__HANDLE__", "定时器句柄指针，如 &htim3"], ["__FLAG__", "标志位，如 TIM_FLAG_UPDATE、TIM_FLAG_CC1"]],
+      "ex": "__HAL_TIM_CLEAR_FLAG(&htim3, TIM_FLAG_UPDATE);   // 清更新标志",
+      "tip": "Start_IT 前建议先清一次，否则初始化期间置位的旧标志会让中断\"秒进\"；HAL_TIM_IRQHandler 已自动清标志，回调里一般不用再清。",
+      "rel": ["__HAL_TIM_GET_FLAG", "__HAL_TIM_ENABLE_IT"]
+    },
+    {
+      "name": "__HAL_TIM_SET_COMPARE",
+      "sig": "__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, 500)",
+      "cat": "常用宏",
+      "desc": "运行时改写指定通道的 CCR（捕获/比较寄存器）。PWM 下即改占空比，无需停止重启定时器，是呼吸灯、电机调速的核心操作。",
+      "params": [["__HANDLE__", "定时器句柄指针，如 &htim3"], ["__CHANNEL__", "TIM_CHANNEL_1 ~ TIM_CHANNEL_4"], ["__COMPARE__", "新的 CCR 值，0 ~ ARR"]],
+      "ex": "__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, 500);  // ARR=999 时占空比 50%",
+      "tip": "占空比 = CCR/(ARR+1)；写入值大于 ARR 时输出恒为有效电平（PWM1 模式下占空比 100%）。",
+      "rel": ["__HAL_TIM_GET_COMPARE", "HAL_TIM_PWM_Start", "__HAL_TIM_SET_AUTORELOAD"]
+    },
+    {
+      "name": "__HAL_TIM_GET_COMPARE",
+      "sig": "__HAL_TIM_GET_COMPARE(&htim3, TIM_CHANNEL_1)",
+      "cat": "常用宏",
+      "desc": "读取指定通道当前的 CCR 值。输出比较下常用来做\"当前值+间隔\"排下一次触发；输入捕获下等效于读最近一次捕获值。",
+      "params": [["__HANDLE__", "定时器句柄指针，如 &htim3"], ["__CHANNEL__", "TIM_CHANNEL_1 ~ TIM_CHANNEL_4"]],
+      "ret": "当前 CCR 值（0~65535）",
+      "ex": "__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1,\n    __HAL_TIM_GET_COMPARE(&htim3, TIM_CHANNEL_1) + 1000);  // 1ms 后再触发",
+      "tip": "读输入捕获值更推荐 HAL_TIM_ReadCapturedValue，语义更清晰；两者读的是同一个寄存器。",
+      "rel": ["__HAL_TIM_SET_COMPARE", "HAL_TIM_ReadCapturedValue"]
+    },
+    {
+      "name": "__HAL_TIM_SET_AUTORELOAD",
+      "sig": "__HAL_TIM_SET_AUTORELOAD(&htim3, 999)",
+      "cat": "常用宏",
+      "desc": "运行时改写 ARR（自动重装值），同时同步句柄里的 Init.Period。用于运行中改 PWM 频率或定时周期，无需重新 Init。",
+      "params": [["__HANDLE__", "定时器句柄指针，如 &htim3"], ["__AUTORELOAD__", "新的 ARR 值，0~65535"]],
+      "ex": "__HAL_TIM_SET_AUTORELOAD(&htim3, 1999);  // PWM 频率 1kHz 改为 500Hz",
+      "tip": "改了 ARR，CCR 的量程跟着变，占空比要按比例重算；若句柄开了 AutoReloadPreload（ARPE），新值要等下一次更新事件才真正生效。",
+      "rel": ["__HAL_TIM_SET_COMPARE", "__HAL_TIM_GET_AUTORELOAD"]
+    },
+    {
+      "name": "__HAL_TIM_GET_COUNTER",
+      "sig": "__HAL_TIM_GET_COUNTER(&htim3)",
+      "cat": "常用宏",
+      "desc": "读取计数器 CNT 当前值。编码器模式读位置、轮询模式判断计时进度、调试观察计数都靠它。",
+      "params": [["__HANDLE__", "定时器句柄指针，如 &htim3"]],
+      "ret": "当前计数值（0~65535）",
+      "ex": "int16_t pos = (int16_t)__HAL_TIM_GET_COUNTER(&htim3);  // 读编码器位置",
+      "tip": "编码器应用里强转 int16_t 处理回绕最省事；配对的 __HAL_TIM_SET_COUNTER(&htim3, 0) 可手动清零计数值。",
+      "rel": ["__HAL_TIM_SET_COUNTER", "HAL_TIM_Encoder_Start", "__HAL_TIM_GET_COMPARE"]
+    }
+  ]
+}
