@@ -55,16 +55,16 @@ stm32-hal-learning/
 
 | # | Module / 模块 | Topic / 主题 | Status / 状态 |
 |---|---------------|-------------|--------------|
-| 1 | GPIO | LED blinking, button input / LED 闪烁、按键输入 | 🟢 Planned |
-| 2 | UART | Printf redirect, interrupt RX / 重定向 Printf、中断接收 | 🟢 Planned |
-| 3 | SPI | Flash read/write, LCD display / Flash 读写、LCD 显示 | 🟢 Planned |
-| 4 | I2C | EEPROM, temperature sensor / EEPROM、温度传感器 | 🟢 Planned |
-| 5 | TIM | PWM, input capture, output compare / PWM、输入捕获、输出比较 | 🟢 Planned |
-| 6 | ADC | Single conversion, continuous mode / 单次转换、连续转换 | 🟢 Planned |
-| 7 | DMA | Memory-to-memory, peripheral transfer / 内存到内存、外设传输 | 🟢 Planned |
-| 8 | NVIC/EXTI | External interrupt, priority management / 外部中断、优先级管理 | 🟢 Planned |
-| 9 | RTC | Calendar, alarm / 日历、闹钟 | 🟢 Planned |
-| 10 | IWDG/WWDG | System recovery on hang / 系统死机恢复 | 🟢 Planned |
+| 1 | GPIO | LED blinking, button input / LED 闪烁、按键输入 | ✅ Done |
+| 2 | UART | Printf redirect, interrupt RX / 重定向 Printf、中断接收 | ✅ Done |
+| 3 | SPI | Flash read/write, LCD display / Flash 读写、LCD 显示 | ✅ Done |
+| 4 | I2C | EEPROM, temperature sensor / EEPROM、温度传感器 | ✅ Done |
+| 5 | TIM | PWM, input capture, output compare / PWM、输入捕获、输出比较 | ✅ Done |
+| 6 | ADC | Single conversion, continuous mode / 单次转换、连续转换 | ✅ Done |
+| 7 | DMA | Memory-to-memory, peripheral transfer / 内存到内存、外设传输 | ✅ Done |
+| 8 | NVIC/EXTI | External interrupt, priority management / 外部中断、优先级管理 | ✅ Done |
+| 9 | RTC | Calendar, alarm / 日历、闹钟 | ✅ Done |
+| 10 | IWDG/WWDG | System recovery on hang / 系统死机恢复 | ✅ Done |
 
 ## How to Use / 使用方法
 
